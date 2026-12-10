@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="EFCore.NamingConventions" Version="10.0.1" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
     <!-- Slice 03 step 1: Identity's EF store (IdentityUserContext, schema Version3: passkeys)
          lives in PortfolioDbContext. The store only; Identity's services are the Api's. -->
