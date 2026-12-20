@@ -32,6 +32,11 @@ from a finding's wording, that file says so under "Applied in the rewrite".
 and ran it as prototypes: 19 findings, none blocking (`R2-DBS-1` to `R2-DBS-6`, `R2-TST-1` to
 `R2-TST-13`). Kyle ruled `S5-9` and `S5-10`. Their fixes are applied below.
 
+**Code review of PR 119, 2026-12-20:** six findings, all applied below as recommended: the
+shared-snapshot mutation made able to go red, step 3's refusals given their own targets, gpg's
+home kept in the work directory, the locale provider carried through, the work directory's size
+stated and a full one named, and the backup file made `0600` with an owner the operator gives.
+
 **Status: REVIEWED TWICE, and rewritten to the rulings.** Nothing below is built. Claims about
 PostgreSQL, Docker, gpg and Aspire carry `D-029` markers; an `INFERRED` claim the design
 rests on is a gate (below).
@@ -89,7 +94,10 @@ image. It ships `pg_dump`, `pg_restore`, `gpg` 2.4.7, `tar` and `mountpoint` (`E
     that publishes them whole. A source path on `WithContainerFiles` publishes an empty bind
     mount, and inline contents have every `$VAR` replaced by Compose (`R2-TST-3`, `EXECUTED`);
   - `service_healthy` on `postgres`, no dependency on the Migrator, and no restart policy;
-  - a **`tmpfs` work directory**, in which every plaintext is staged (`G5-8`).
+  - a **`tmpfs` work directory**, in which every plaintext is staged (`G5-8`). **Its size is one
+    value in the AppHost: 64 MB while the data is invented.** A restore holds the decrypted
+    archive and its unpacked parts at once, so the size must be at least **twice the backup
+    file**, plus a margin; the runbook says how to raise it.
 - **In CI** the drill runs **the same files** in a Testcontainers container of
   `PostgresFixture.Image`, kept alive and driven by `exec`, the only way to see into its
   `tmpfs` (`R2-TST-4`).
@@ -120,6 +128,18 @@ a directory it cannot write to.
 **Each script also refuses a work directory that is not a `tmpfs`.** Otherwise a lost mount would
 stage the plaintext on disk and nothing would notice (`R2-TST-4`). It works in a private
 directory inside it.
+
+**A full work directory is its own error, never another step's.** Before step 1, `restore.sh`
+refuses when the work directory's free space is under twice the file's size, naming both. gpg
+writes about the file's size, as nothing is compressed. If any step then fails while the work
+directory is full, either script says so, by name, in place of that step's message. Otherwise a
+dump that outgrew the `tmpfs` would be reported as a wrong passphrase or an altered file.
+
+**The backup file is the operator's, and no one else's.** `backup.sh` runs under `umask 077`, so
+the `.partial` and the final file are mode `0600`. It then gives both to `BACKUP_OWNER`, a
+`uid:gid` passed with `-e` when the command runs; the runbook passes the operator's own. Without
+it, the file stays root's, still `0600`, and the script says so. On a Linux host a bind-mounted
+file is otherwise root's and readable by every local account.
 
 **Both commands run as `postgres`** in the database, and as root in their container, which the
 key files' ownership needs. They hold `POSTGRES_PASSWORD` in their environment, as the
@@ -153,6 +173,10 @@ connections (`R2-DBS-4`, `EXECUTED`).
 - **gpg's parameters are written out**, so the file does not depend on the host: `--s2k-mode 3
   --s2k-digest-algo SHA512 --s2k-count 65011712 --s2k-cipher-algo AES256 --cipher-algo AES256
   --compress-algo none --no-symkey-cache`, with `--pinentry-mode loopback`.
+- **gpg's home is in the private work directory** (`GNUPGHOME`), and each script runs `gpgconf
+  --kill gpg-agent` on exit, success or failure. gpg 2.4 otherwise writes `~/.gnupg` and leaves
+  an agent running, which a kept container carries from one run to the next, and which the
+  drill's `docker diff` would see (`INFERRED`, step 2 shows it).
 
 ### `backup`
 
@@ -163,7 +187,8 @@ One command, against the published stack while it runs. Each step is logged by n
 2. **The manifest**, computed in that session:
    - the server's and `pg_dump`'s versions, the time, the environment's name and the database's;
    - the latest migration;
-   - the database's encoding, locale and locale provider;
+   - the database's encoding, locale provider and locale, with the ICU locale when the provider
+     is `icu`;
    - each table's row count and checksum, over every table in every non-system schema, the list
      read from the catalog;
    - the key ring's file names, added after step 4.
@@ -223,10 +248,11 @@ one the backup was taken under.
    volume has no file under `keys/`. Otherwise refuse, and say which. **There is no `--replace`**
    (`S5-7`). Then drop a **working database** left by an earlier failed restore, if there is one.
 4. **Create the working database** (`S5-9`), `<database>_restoring`: `TEMPLATE template0`, with
-   the encoding and locale from the manifest.
+   the encoding, locale provider and locale from the manifest, and the ICU locale when there is
+   one. The checksum orders by `COLLATE "C"`, so it cannot see a provider lost here.
 5. **`pg_restore --no-privileges --single-transaction --exit-on-error`** into it (`S5-1`). A
    failure leaves no object behind (`DBS-9`, `EXECUTED`).
-6. **Check** it against the manifest: the encoding and locale, the latest migration, and the row
+6. **Check** it against the manifest: the encoding, locale provider and locale, the latest migration, and the row
    count and checksum of every table in **either** the manifest or the catalog. Any difference is
    a failed restore, named. This compares rows, not the schema: that a file's schema is the one
    backed up rests on step 1, and the drill compares it.
@@ -287,8 +313,14 @@ In Integration, on Testcontainers, so it runs in CI (FR-9.2: "verified by a test
 - **Volumes and containers carry the test's own names**, and are removed on failure too. The
   developer's volumes are never mounted (`S-25b`).
 - **`/backups` is a volume under a test name**, not a bind mount, whose files would be root's.
-- **One real backup is shared** by the class. Rows refused before step 4 share one target and
-  each asserts it pristine before and after. Later rows get their own (`TST-11`).
+  The drill passes `BACKUP_OWNER` and asserts the file's owner and mode `0600`, listed from a
+  container.
+- **One real backup is shared** by the class. Rows refused at steps 1 and 2 share one target and
+  each asserts it pristine before and after. **Each step 3 row sets up its own non-empty target**
+  (the database, a key file, the Migrator's run) and asserts it unchanged after. Later rows get
+  their own (`TST-11`).
+- **One small source database uses the `icu` provider**, for the provider row alone. The main
+  round trip stays on the image's libc default, as the published stack is.
 
 **The round trip:** back up and restore through the real scripts, run the built Migrator, start
 the API. **Equal means:**
@@ -298,7 +330,7 @@ the API. **Equal means:**
   `pg_dump` otherwise writes a random token and no two dumps are equal (`R2-TST-5`,
   `EXECUTED`). No line is filtered;
 - the database's own state on both sides: every `pg_db_role_setting` row, its ACL, encoding,
-  locale and comment;
+  locale provider, locale and comment;
 - each login's catalog snapshot, equal to `ExpectedPrivileges`;
 - each sequence's next value above the highest in use;
 - the Migrator's output says `Applying 0 migration(s)`;
@@ -310,7 +342,9 @@ the API. **Equal means:**
 
 **Under concurrent writes:** a test-only `pg_dump` shim, first on `PATH`, commits one row and then
 runs the real `pg_dump`. The write is then certain to fall between the snapshot and the dump, and
-the restore's step 6 must pass (`R2-TST-9`).
+the restore's step 6 must pass (`R2-TST-9`). This shows the **dump** reads the snapshot. The
+manifest is computed at step 2, before the shim writes, so that it reads the snapshot too is shown
+by its mutation row, not here.
 
 **Seen failing.** A forged-backup helper, in the test project only, decrypts a real backup,
 changes one thing and re-encrypts it, so the change reaches the step that must catch it
@@ -329,6 +363,9 @@ container, by `docker diff`. Never the exit code alone.
 | The passphrase file: five words; six words on six lines; a BOM; empty; a directory (five rows) | `backup` refuses it, by name |
 | The passphrase file ends in CRLF | **Passes**: the typed phrase opens the backup |
 | The work directory is not a `tmpfs` | Refused before step 1, by both scripts |
+| A work directory smaller than twice the file; a `tmpfs` that fills during `backup` | `restore` refused before step 1, naming the space; `backup` names the full work directory, not step 3's error alone. Neither says "wrong passphrase" |
+| gpg's home left at its default, or the agent left running | A refused row's `docker diff` shows `/root/.gnupg` |
+| `backup` without its `umask`; `BACKUP_OWNER` given and ignored | The file's mode is not `0600`; its owner is root |
 | `backup` into `/backups` not mounted; holding `.env`, a compose file, `.git` or `Portfolio.slnx`; not writable | Refused, by name, with no file written |
 | `backup`'s read-back fails | No file under the final name |
 | `backup` with an empty key ring | Refused |
@@ -339,10 +376,10 @@ container, by `docker diff`. Never the exit code alone.
 | A non-empty target: the database exists, even with nothing in it; only a key file | Refused at step 3 |
 | The Migrator run before the restore | Refused at step 3, not merged into the Migrator's tables (`TST-6`) |
 | The dump inside a valid archive, one byte short | Step 5 fails, with no object left. Pins `--single-transaction`: without it, 22 objects are left (`R2-TST-6`, `EXECUTED`). Not a flipped byte, which can restore with exit 0 |
-| The working database created without the manifest's locale | Step 6 names it |
+| The working database created without the manifest's locale; without its locale provider, from the `icu` source | Step 6 names it (two rows) |
 | A table's rows left out; a row count changed in the manifest; **one value changed, the count the same** | Step 6 names the table |
 | A table only in the target | Step 6 names the table |
-| The manifest computed outside the snapshot, with the `pg_dump` shim | Step 6 fails a good backup |
+| The manifest computed in a fresh session **after the dump**, with the `pg_dump` shim | Step 6 fails a good backup: the manifest holds the shim's row and the dump does not. A fresh session at step 2 would miss the row as the dump does, and the row could not go red |
 | The checksum without its `SET`s, or without `coalesce` | Its own test, under a non-UTC zone and over an empty table |
 | A key file missing from the archive | Step 7 names it |
 | **A restore that failed at step 6, then the Migrator** | The rejected rows are not under the real name (`S5-9`). Seen failing on a restore straight into the real name |
@@ -397,7 +434,11 @@ README "Backup and restore":
 - after a failed restore: **do not run `up -d`**. Run the restore again, after `down -v` if it
   says key files are there. A newer backup than the code: restore with the matching commit;
 - the passphrase file is one line of plain text. Windows line endings are accepted;
-- the memory the work directory takes, about the size of the dump, once the data is real;
+- the commands pass `-e BACKUP_OWNER="$(id -u):$(id -g)"`, so the file is the operator's, mode
+  `0600`. On Docker Desktop the host's own permissions on the folder are what protect it;
+- the work directory's size, 64 MB, and the memory it takes: it must be at least twice the
+  backup file. When the data is real, raise it in the AppHost before the backup outgrows it.
+  A restore says so when it is too small;
 - the corrections: the logins table's "the Migrator only", and the line that says a restore
   runs the Migrator **first**. It runs it after the data.
 
@@ -485,6 +526,7 @@ Each item names the test that shows it and how that test was seen failing.
 | G5-7 | After `pg_restore --no-privileges` and the Migrator's run, the schema dump, grants included, equals the source's | **Raised** (R2-DBS, R2-TST, `EXECUTED`), with the real Migrator and a fixed `--restrict-key` |
 | G5-8 | The Compose publisher writes a `tmpfs` for a service, and it holds under `docker compose run`, which has no `--tmpfs` flag | **Raised** on a throwaway AppHost (R2-TST, `EXECUTED`): `/work`, 64 MB, mode `700` |
 | G5-9 | A session cookie younger than the stamp interval is accepted without reading the user, and APIs with no `KeyPath` share one key directory | `INFERRED` (TST-7). The drill's setting avoids both. Step 3 |
+| G5-10 | gpg 2.4 on the image writes its home directory and starts an agent even for symmetric work with `--no-symkey-cache`, and a `GNUPGHOME` in the work directory with `gpgconf --kill gpg-agent` leaves nothing in `docker diff` | `INFERRED` (PR 119 review). Step 2 |
 
 **If a later change makes `G5-7` false**, the Migrator's routine is missing a grant the source has.
 The fix is to the routine, not a return to restoring grants.
