@@ -241,3 +241,49 @@ wording, or settles something no ruling covered:
 **New gates from the rulings:** `G5-7` (`--no-privileges` and the Migrator give back every
 grant) and `G5-8` (a `tmpfs` through publish). `G5-5` was raised with the roles made first, so
 step 1 raises it again in `S5-1`'s order.
+
+## Round 2 — the rewrite, 2026-12-20
+
+**Seats (2):** database (`slice-05-r2-seats/dbs.md`) and test design
+(`slice-05-r2-seats/tst.md`), on `slice-05.md` at `edb18ff`. **Findings:** 19 (MUST FIX 8,
+SHOULD FIX 9, NOTE 2; none blocking). **Verdict:** the restore works in the order written, and
+`S5-1` holds: after `--no-privileges` and the real Migrator, grants and schema are identical,
+and the one thing missing is the `timezone` setting that `S5-3` adds. The defects are in what
+happens after a failed check, in what "gpg exited 0" proves, and in rows of the drill that
+could not fail as written.
+
+**Status: two rulings open (`S5-9`, `S5-10`).** `slice-05.md` is not yet changed. The
+dispositions below are proposed, and need no ruling unless they say so.
+
+| Finding | Severity | Proposed change to `slice-05.md` |
+|---|---|---|
+| R2-DBS-1 | MUST FIX | A restore that failed its check leaves a database that `up -d` then serves (`EXECUTED`). **For Kyle (`S5-9`)** |
+| R2-TST-1 | MUST FIX | gpg exits 0 on a file that was never encrypted (`EXECUTED`), so a forged backup passes step 1. Step 1 and the read-back require exit 0 **and** `DECRYPTION_OKAY` and `GOODMDC` from `--status-fd`. Strengthens `S5-4`. A row for it; `G5-2` restated |
+| R2-TST-2 | MUST FIX | Six words on six lines pass the floor, and the first word alone then decrypts; a CRLF or BOM file encrypts under a phrase nobody can type (`EXECUTED`). One rule in both scripts: strip one line ending, require one line of printable ASCII, count that string's words, give gpg that same string. Refuse a directory at the passphrase's path. Six rows |
+| R2-TST-3 | MUST FIX | The scripts reach the service by `ContainerFile { SourcePath }` only; the other two forms publish an empty mount or let Compose rewrite the script's variables (`EXECUTED`). Entrypoint `bash /ops/<script>` |
+| R2-TST-4 | MUST FIX | Nothing notices a missing `tmpfs`. Each script refuses a work directory that is not one, with a row. The app-model test publishes in process to a temporary folder, with no CLI (`EXECUTED`), and asserts the file. The drill runs the scripts by `exec` in a live container. **For Kyle (`S5-10`)**: whether CI also runs them under Compose |
+| R2-TST-5, R2-DBS-6 | MUST FIX | `pg_dump` writes a random `\restrict` token, so the schema comparison is always red. A fixed `--restrict-key`, in the drill and by hand (`EXECUTED`: equal) |
+| R2-TST-6, R2-DBS-5 | MUST FIX | Four rows corrected: the damaged dump is **one byte short** (a flipped byte can restore with exit 0); "the Migrator not run" expects `42704` from the snapshot; the key-ring row raises one log level to see its reason; a wrong passphrase and a changed first packet share one message. Step 6 says it does not check the schema |
+| R2-TST-7 | MUST FIX | `set -euo pipefail` and `ON_ERROR_STOP`, not `pipefail` alone (`EXECUTED`). Malformed manifest lines refused. The target server defaults to another locale. `backup` refuses an empty key ring, and step 7 compares names with the manifest. Rows for: a value changed with the count unchanged, an empty checksum, the locale ignored, a re-run after a failed step 5, the key ring's two cases, and `backup`'s own refusals |
+| R2-DBS-2 | SHOULD FIX | A deploy during a backup can stall both, with no migration pending (`EXECUTED`). `--lock-wait-timeout` on `pg_dump`, `lock_timeout` in the manifest's session; the runbook says "not during a deploy" |
+| R2-DBS-3 | SHOULD FIX | An older backup is migrated forward in the server's zone. The Migrator's own connection sets `Timezone=UTC` (`EXECUTED`); the database setting stays beside the grants |
+| R2-DBS-4 | SHOULD FIX | On a new volume the healthcheck can pass before TCP is up (`EXECUTED`). The scripts wait on `pg_isready -h` with a deadline |
+| R2-TST-8 | SHOULD FIX | The canary is invisible in a compressed dump (`EXECUTED`): scan `pg_restore -f -` of it. Two rows that show the canary test failing |
+| R2-TST-9 | SHOULD FIX | A `pg_dump` shim commits one row first, so the concurrent-writes test and its mutation are deterministic |
+| R2-TST-10 | SHOULD FIX | Signing out rotates the stamp too (`SOURCE`), so the runbook line covers sign-out as well as revocation, and `reset-owner` for a lost passkey. Within `S5-5` |
+| R2-TST-11 | SHOULD FIX | `restore` takes the file's name as a required argument. A row with two backups present |
+| R2-TST-12 | SHOULD FIX | The digest pin and gpg test go in step 1; the image constant in a file both test projects link |
+| R2-DBS-6 (rest), R2-TST-13 | NOTE | `x.*::text` in the checksum; a line-based manifest, as the image has no `jq`; `bash`, not `sh`; a private directory inside the `tmpfs`; the container's user is root |
+
+**Gates.** Raised by execution: `G5-5` in `S5-1`'s order, `G5-7`, `G5-8`, and the second half of
+`G5-3`. `G5-2` holds but is not enough (R2-TST-1). Still to show: `G5-6` in this repository's
+AppHost, and `G5-9`, which the drill's settings avoid.
+
+**The departures above** were judged sound by both seats, on the condition R2-TST-7 states.
+
+### For Kyle (round 2)
+
+| # | Question | Options | Proposed |
+|---|---|---|---|
+| S5-9 | What a failed restore leaves behind (R2-DBS-1) | (a) Restore into a working database name, renamed as the last step, so nothing exists under the real name until every check has passed; the script drops a leftover working database when it starts. (b) Keep the real name, and drop the database when step 6 or 7 fails; a killed script still leaves it. (c) A runbook line only | **(a)**, shown by `EXECUTED`: a failed check left nothing under the real name, and the re-run passed without `down -v`. A failure while writing the key ring still needs `down -v` |
+| S5-10 | Whether CI runs the two services under Compose (R2-TST-4) | (a) CI asserts on the published file only; running them under Compose stays a hand check. (b) CI also runs one backup and one restore by `docker compose run` on that file. `S5-2` turned down Compose in CI because it needed the CLI and the built images; these two services need neither | **(b)**, dropped to (a) if the tripwire nears |
