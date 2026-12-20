@@ -251,9 +251,28 @@ public sealed class BackupDrill : IAsyncLifetime
 
     public async Task<ExecResult> RunOnAsync(IContainer on, string host, string script, string[] args, params string[] environment)
     {
+        var backup = script.EndsWith("backup.sh");
+        if (backup)
+            await PaceAsync();
         var run = await on.ExecAsync(["env", $"PGHOST={host}", .. environment, "bash", script.StartsWith('/') ? script : $"/ops/{script}", .. args], Ct);
+        if (backup)
+            lastBackup = DateTime.UtcNow;
         Outputs.Enqueue(Output(run));
         return run;
+    }
+
+    DateTime lastBackup;
+
+    /// <summary>
+    /// A backup's name is stamped to the second, and the script refuses a name that exists. Starting
+    /// each a second after the last one ended gives it a later stamp (EXECUTED: CI's runner made two
+    /// in one second, 2026-12-20).
+    /// </summary>
+    async Task PaceAsync()
+    {
+        var wait = lastBackup.AddSeconds(1.05) - DateTime.UtcNow;
+        if (wait > TimeSpan.Zero)
+            await Task.Delay(wait, Ct);
     }
 
     /// <summary>The backup script against the source, or another of its databases. Returns the file's name.</summary>

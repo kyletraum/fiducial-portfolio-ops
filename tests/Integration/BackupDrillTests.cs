@@ -461,7 +461,6 @@ public partial class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupD
     [Fact]
     public async Task The_named_backup_is_restored_when_a_newer_one_is_there()
     {
-        await Task.Delay(1100, Ct); // names are stamped to the second, and backup refuses one that exists
         var newer = await drill.BackupAsync();
         Assert.NotEqual(drill.BackupFile, newer);
         var target = await drill.StartTargetAsync();

@@ -176,7 +176,6 @@ public partial class BackupDrillTests
     [Fact]
     public async Task A_passphrase_file_ending_in_CRLF_makes_a_backup_the_typed_phrase_opens()
     {
-        await Task.Delay(1100, Ct); // names are stamped to the second
         await drill.SetPassphraseAsync(Encoding.ASCII.GetBytes(drill.Passphrase + "\r\n"));
         string file;
         try
@@ -274,9 +273,7 @@ public partial class BackupDrillTests
     [Fact]
     public async Task The_file_is_0600_and_the_operators_or_roots_with_a_note()
     {
-        await Task.Delay(1100, Ct);
         var owned = await drill.BackupAsync(environment: "BACKUP_OWNER=1234:5678");
-        await Task.Delay(1100, Ct);
         var run = await drill.RunAsync("source", "backup.sh", []);
         Assert.True(run.ExitCode == 0, BackupDrill.Output(run));
         var roots = BackupDrill.WrittenFile(run);
@@ -298,7 +295,6 @@ public partial class BackupDrillTests
     public async Task Seen_failing_a_backup_file_with_the_wrong_mode_or_owner(string mutation, string sed, string expected)
     {
         var scripts = await drill.MutantAsync("backup.sh", sed);
-        await Task.Delay(1100, Ct);
 
         var file = await drill.BackupAsync(script: $"{scripts}/backup.sh", environment: "BACKUP_OWNER=1234:5678");
 
