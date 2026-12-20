@@ -50,6 +50,29 @@ public class AppModelTests
     }
 
     /// <summary>
+    /// slice-05.md (SRC-10, R2-TST-12, TST-10): the app model runs the image the drill tests, pinned by
+    /// digest, with the authentication the drill's servers copy. Seen failing with WithImageSHA256
+    /// removed from the AppHost, and with the shared InitDbArgs edited.
+    /// </summary>
+    [Fact]
+    public async Task Postgres_runs_the_pinned_image_with_the_drills_authentication()
+    {
+        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AppHost>(TestContext.Current.CancellationToken);
+        var postgres = builder.Resources.OfType<PostgresServerResource>().Single();
+
+        var image = postgres.Annotations.OfType<ContainerImageAnnotation>().Single();
+        Assert.Equal(Portfolio.AppHost.PostgresImage.Repository, image.Image);
+        Assert.Null(image.Tag); // WithImageSHA256 replaces the tag: the digest is what runs, the tag is for the reader
+        Assert.Equal(Portfolio.AppHost.PostgresImage.Sha256, image.SHA256);
+
+        var context = new EnvironmentCallbackContext(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Publish));
+        foreach (var callback in postgres.Annotations.OfType<EnvironmentCallbackAnnotation>())
+            await callback.Callback(context);
+        Assert.Equal(Portfolio.AppHost.PostgresImage.HostAuthMethod, context.EnvironmentVariables["POSTGRES_HOST_AUTH_METHOD"]);
+        Assert.Equal(Portfolio.AppHost.PostgresImage.InitDbArgs, context.EnvironmentVariables["POSTGRES_INITDB_ARGS"]);
+    }
+
+    /// <summary>
     /// Slice 04 step 1b (C4-5, SRC-6): the Api's connection uses its own login's parameter, and NO
     /// value in its environment reaches the postgres password, which WithReference(db) would hand
     /// it as the connection string and as separate variables. Read from the app model, so it runs

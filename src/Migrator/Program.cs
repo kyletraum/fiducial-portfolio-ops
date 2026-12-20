@@ -11,8 +11,14 @@ using Portfolio.Infrastructure;
 var builder = Host.CreateApplicationBuilder(args);
 builder.AddServiceDefaults();
 
+// Slice 05 (R2-DBS-3): the Migrator's own sessions are UTC, whatever the server's zone. A restored
+// older backup is migrated forward before DatabaseSettings has put the database's setting back, and a
+// pooled session would keep the server's zone even after it had (EXECUTED 2026-12-20).
+var connectionString = builder.Configuration.GetConnectionString("portfolio") is { } configured
+    ? new Npgsql.NpgsqlConnectionStringBuilder(configured) { Timezone = "UTC" }.ConnectionString
+    : null;
 builder.Services.AddDbContext<PortfolioDbContext>(options =>
-    PortfolioDbContext.Configure(options, builder.Configuration.GetConnectionString("portfolio")));
+    PortfolioDbContext.Configure(options, connectionString));
 // Aspire's client integration adds health checks, tracing and a retrying execution strategy
 // to the context registered above, without owning its provider configuration.
 builder.EnrichNpgsqlDbContext<PortfolioDbContext>();
@@ -34,6 +40,15 @@ try
 
     await WaitForDatabaseAsync(db, TimeSpan.FromSeconds(connectTimeout), log);
 
+    // Slice 05: a database from newer code, such as a newer backup restored here, is refused before
+    // anything touches it. Without this, MigrateAsync finds nothing pending and the Api starts on a
+    // schema it was not built for. Safe on a database that does not exist yet: it reads none.
+    var unknown = DatabaseSettings.Unknown(await db.Database.GetAppliedMigrationsAsync(), db.Database.GetMigrations());
+    if (unknown.Count > 0)
+        throw new InvalidOperationException(
+            $"The database holds {unknown.Count} migration(s) this build does not know: {string.Join(", ", unknown)}. " +
+            "Run the code it was written by, or restore an older backup.");
+
     var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
     log.LogInformation("Applying {Count} migration(s): {Migrations}", pending.Count, pending);
     await db.Database.MigrateAsync();
@@ -47,14 +62,19 @@ try
     // could not connect, so their absence fails the run.
     var logins = builder.Configuration.GetSection("DatabaseLogins");
     await db.Database.OpenConnectionAsync();
+    var connection = (Npgsql.NpgsqlConnection)db.Database.GetDbConnection();
+    await using (var zone = new Npgsql.NpgsqlCommand("SELECT current_setting('TimeZone')", connection))
+        log.LogInformation("Session time zone: {Zone}.", await zone.ExecuteScalarAsync());
     await DatabaseLogins.EnsureAsync(
-        (Npgsql.NpgsqlConnection)db.Database.GetDbConnection(),
+        connection,
         logins["ApiPassword"] ?? throw new InvalidOperationException("DatabaseLogins:ApiPassword is not set."),
         logins["ReportingPassword"] ?? throw new InvalidOperationException("DatabaseLogins:ReportingPassword is not set."),
         // Step 3: the reporting login's role defaults, from the same section the Api reads.
         builder.Configuration.GetSection(ReportingLimits.Section).Get<ReportingLimits>() ?? new ReportingLimits());
+    // Slice 05 (S5-3): the database's own settings, which a restore does not bring back.
+    await DatabaseSettings.EnsureAsync(connection);
     await db.Database.CloseConnectionAsync();
-    log.LogInformation("Logins {Api} and {Reporting} provisioned.", DatabaseLogins.Api, DatabaseLogins.Reporting);
+    log.LogInformation("Logins {Api} and {Reporting} provisioned; database settings re-asserted.", DatabaseLogins.Api, DatabaseLogins.Reporting);
 }
 catch (Exception ex)
 {

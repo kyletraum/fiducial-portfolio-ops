@@ -11,9 +11,9 @@ namespace Portfolio.Integration;
 /// </summary>
 public class PostgresFixture : IAsyncLifetime
 {
-    // The image Aspire's AddPostgres runs (13.5.4, 13.6.1 and 13.6.4 all publish postgres:18.3),
-    // so these tests exercise the server version the app gets.
-    public const string Image = "postgres:18.3";
+    // The image the AppHost pins (slice 05 step 1: by digest, from the one constant), so these tests
+    // exercise the server, and the tools, the app gets.
+    public const string Image = Portfolio.AppHost.PostgresImage.Reference;
 
     /// <summary>
     /// The app's database is named as in production, not <c>postgres</c>: slice 04 revokes CONNECT on

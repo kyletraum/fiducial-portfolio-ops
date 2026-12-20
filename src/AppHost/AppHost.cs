@@ -4,6 +4,7 @@
 // and at publish the built web app is served by the Api from wwwroot.
 using Aspire.Hosting.Docker.Resources.ServiceNodes;
 using Aspire.Hosting.Docker.Resources.ServiceNodes.Swarm;
+using Portfolio.AppHost;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -12,7 +13,10 @@ var builder = DistributedApplication.CreateBuilder(args);
 builder.AddDockerComposeEnvironment("compose")
     .WithDashboard(false);
 
-var postgres = builder.AddPostgres("postgres");
+// Slice 05 step 1 (SRC-10): pinned by digest, the same constant the tests' containers use.
+var postgres = builder.AddPostgres("postgres")
+    .WithImage(PostgresImage.Repository, PostgresImage.Tag)
+    .WithImageSHA256(PostgresImage.Sha256);
 
 // S-25b: the named volume is OPT-IN in run mode. DistributedApplicationTestingBuilder randomises
 // ports and nothing else, so an unconditional WithDataVolume would mount the developer's real
