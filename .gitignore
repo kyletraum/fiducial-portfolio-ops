@@ -27,6 +27,14 @@ secrets.json
 aspire-output/
 publish/
 
+# Backups (slice 05) --------------------------------------------------------
+# Encrypted, but a backup holds every balance and the key ring, and a public
+# repository is forever. The runbook keeps them outside the clone; these catch
+# one written inside it by mistake, and the .partial a failed run removes.
+backups/
+*.tar.gpg
+*.tar.gpg.partial
+
 # Test artifacts ------------------------------------------------------------
 # A Playwright trace carries every API response body, the rendered DOM and the
 # session cookie in one zip. The hygiene job is a text scan over the diff and

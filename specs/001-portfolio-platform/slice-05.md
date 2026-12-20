@@ -526,7 +526,7 @@ Each item names the test that shows it and how that test was seen failing.
 | G5-7 | After `pg_restore --no-privileges` and the Migrator's run, the schema dump, grants included, equals the source's | **Raised** (R2-DBS, R2-TST, `EXECUTED`), with the real Migrator and a fixed `--restrict-key` |
 | G5-8 | The Compose publisher writes a `tmpfs` for a service, and it holds under `docker compose run`, which has no `--tmpfs` flag | **Raised** on a throwaway AppHost (R2-TST, `EXECUTED`): `/work`, 64 MB, mode `700` |
 | G5-9 | A session cookie younger than the stamp interval is accepted without reading the user, and APIs with no `KeyPath` share one key directory | `INFERRED` (TST-7). The drill's setting avoids both. Step 3 |
-| G5-10 | gpg 2.4 on the image writes its home directory and starts an agent even for symmetric work with `--no-symkey-cache`, and a `GNUPGHOME` in the work directory with `gpgconf --kill gpg-agent` leaves nothing in `docker diff` | `INFERRED` (PR 119 review). Step 2 |
+| G5-10 | gpg 2.4 on the image writes its home directory and starts an agent even for symmetric work with `--no-symkey-cache`, and a `GNUPGHOME` in the work directory with `gpgconf --kill gpg-agent` leaves nothing in `docker diff` | **Raised** (build step 2, 2026-12-20, `EXECUTED`): with both, a refused restore leaves `docker diff` as it was and no `gpg-agent` in `/proc`; with both taken out, `/root/.gnupg` appears. Every refusal at steps 1 to 3 now asserts `docker diff` unchanged |
 
 **If a later change makes `G5-7` false**, the Migrator's routine is missing a grant the source has.
 The fix is to the routine, not a return to restoring grants.

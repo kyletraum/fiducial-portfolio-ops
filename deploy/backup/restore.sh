@@ -3,8 +3,7 @@
 # and followed by the deploy's own `up -d`, whose Migrator puts back the logins, their grants and
 # the database's settings (S5-1, S5-3).
 #
-# Build step 1 (this version): an unencrypted archive, and no key ring. Step 2 makes step 1 a
-# decryption, and step 3 adds step 7. Each step is logged by name.
+# Build step 2 (this version): no key ring yet; step 3 adds step 7. Each step is logged by name.
 set -euo pipefail
 script_name=restore
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -16,12 +15,25 @@ file=$1
 [[ -f $backups_dir/$file ]] || refuse "$file is not in $backups_dir"
 
 working="${BACKUP_DATABASE}_restoring"
+require_tmpfs
+# gpg writes about the file's size, as nothing is compressed, and the archive is then unpacked
+# beside it: twice the file, or the tmpfs fills and the error looks like a bad file.
+size=$(stat -c %s "$backups_dir/$file")
+free=$(( $(df -Pk "$work_root" | awk 'NR == 2 {print $4}') * 1024 ))
+(( free >= 2 * size )) ||
+    refuse "the work directory $work_root has $free bytes free, and this backup needs twice its $size bytes"
+read_passphrase
 make_work_dir
 wait_for_server
 
-# 1. Unpack. (Step 2 of the build replaces this with decrypting and verifying.)
-step "1 unpack"
-tar -xf "$backups_dir/$file" -C "$work" manifest db.dump 2>/dev/null || refuse "$file is not a backup archive"
+# 1. Decrypt and verify. Nothing reads the output until gpg has exited 0 and said both
+#    DECRYPTION_OKAY and GOODMDC (G5-2).
+step "1 decrypt"
+# step 1 begins
+decrypt_verified "$backups_dir/$file" "$work/archive.tar" || refuse "$gpg_failure"
+tar -xf "$work/archive.tar" -C "$work" manifest db.dump 2>/dev/null || refuse "$file decrypts, but is not a backup archive"
+# step 1 ends
+rm -f "$work/archive.tar"
 
 # 2. Read the manifest.
 step "2 manifest"

@@ -7,23 +7,41 @@
 #   BACKUP_OWNER_TABLE                  schema.table that must hold a row (S5-5)
 #   BACKUP_VERSION_QUERY                SQL returning the schema's latest version (a migration id)
 #   BACKUP_WAIT_SECONDS                 how long to wait for the server (default 60)
+#
+# The passphrase is read from /run/passphrase, mounted read-only, or from the terminal. Never from
+# the environment or an argument (G5-4).
 
 ops_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 backups_dir=/backups
 work_root=/work
 current_step=start
+passphrase_file=/run/passphrase
 
 step() {
     current_step=$1
     echo "$script_name: step $1"
 }
 
+# A full work directory is its own error, never another step's: a dump that outgrew the tmpfs
+# would otherwise be reported as whatever failed first, a wrong passphrase among them.
+work_full() {
+    local free
+    free=$(df -Pk "$work_root" 2>/dev/null | awk 'NR == 2 {print $4}')
+    [[ -n $free ]] && (( free < 16 ))
+}
+
+full_message() {
+    echo "the work directory $work_root is full ($(df -Pk "$work_root" | awk 'NR == 2 {print $2}') KiB). Give the tmpfs more room"
+}
+
 refuse() {
+    if work_full; then set -- "$(full_message)"; fi
     echo "$script_name: REFUSED at step $current_step: $*" >&2
     exit 2
 }
 
 fail() {
+    if work_full; then set -- "$(full_message)"; fi
     echo "$script_name: FAILED at step $current_step: $*" >&2
     exit 1
 }
@@ -31,7 +49,7 @@ fail() {
 # Anything set -e stops on is named by the step it stopped in, inside a function too (errtrace).
 # Named once: the trap fires again in each caller the failure passes through.
 set -o errtrace
-trap 'rc=$?; [[ -n ${failure_named:-} ]] || { failure_named=1; echo "$script_name: FAILED at step $current_step: a command exited $rc" >&2; }' ERR
+trap 'rc=$?; [[ -n ${failure_named:-} ]] || { failure_named=1; if work_full; then echo "$script_name: FAILED at step $current_step: $(full_message)" >&2; else echo "$script_name: FAILED at step $current_step: a command exited $rc" >&2; fi; }' ERR
 
 require_environment() {
     local name
@@ -56,11 +74,89 @@ wait_for_server() {
     done
 }
 
-# A private directory inside the work directory, removed on every path out.
+# The plaintext is staged in the work directory, so it must be memory: a lost mount would put it
+# on a disk and nothing would notice (R2-TST-4).
+require_tmpfs() {
+    [[ $(stat -f -c %T "$work_root" 2>/dev/null) == tmpfs ]] ||
+        refuse "the work directory $work_root is not a tmpfs, so the plaintext would reach a disk. The compose service mounts one; by hand, run with --tmpfs $work_root"
+}
+
+# A private directory inside the work directory, holding gpg's home too, removed on every path
+# out, with gpg's agent stopped. gpg otherwise writes ~/.gnupg and leaves an agent running.
 make_work_dir() {
     work=$(mktemp -d "$work_root/$script_name.XXXXXX")
     chmod 700 "$work"
-    trap 'rm -rf "$work"' EXIT
+    export GNUPGHOME=$work/gnupg
+    mkdir -m 700 "$GNUPGHOME"
+    trap cleanup EXIT
+}
+
+cleanup() {
+    gpgconf --kill all >/dev/null 2>&1 || true
+    [[ -z ${partial:-} ]] || rm -f "$partial"
+    rm -rf "$work"
+}
+
+# The passphrase (S5-4): from the mounted file, or the terminal. One rule for its form in both
+# scripts (R2-TST-2): strip one trailing LF or CRLF, then exactly one line of printable ASCII. That
+# string is what is counted and what gpg is given: gpg reads only a file's first line, and a BOM or
+# a carriage return would encrypt under a phrase nobody can type. $1 = "confirm" asks twice.
+read_passphrase() {
+    local raw again
+    if [[ -e $passphrase_file || -L $passphrase_file ]]; then
+        [[ -f $passphrase_file ]] ||
+            refuse "$passphrase_file is not a file. Docker makes a directory there when the host's file is missing"
+        [[ $(tr -d '\000' <"$passphrase_file" | wc -c) == $(wc -c <"$passphrase_file") ]] ||
+            refuse "the passphrase in $passphrase_file holds a NUL byte"
+        raw=$(cat "$passphrase_file"; echo x)
+        raw=${raw%x}
+    elif [[ -t 0 ]]; then
+        read -r -s -p "Passphrase: " raw; echo >&2
+        if [[ ${1:-} == confirm ]]; then
+            read -r -s -p "Again: " again; echo >&2
+            [[ $raw == "$again" ]] || refuse "the two passphrases differ"
+        fi
+    else
+        refuse "no passphrase: mount it at $passphrase_file, or run with a terminal (-it)"
+    fi
+    if [[ $raw == *$'\r\n' ]]; then raw=${raw%$'\r\n'}; elif [[ $raw == *$'\n' ]]; then raw=${raw%$'\n'}; fi
+    [[ -n $raw ]] || refuse "the passphrase is empty"
+    [[ $raw != *$'\n'* ]] ||
+        refuse "the passphrase has $(( $(grep -c '' <<<"$raw") )) lines; it must be one, as gpg reads only the first"
+    [[ $raw != $'\xef\xbb\xbf'* ]] || refuse "the passphrase starts with a byte-order mark, which no one can type"
+    local LC_ALL=C
+    [[ $raw =~ ^[[:print:]]+$ ]] || refuse "the passphrase holds a character that is not printable ASCII"
+    passphrase=$raw
+}
+
+# gpg's parameters, written out so the file does not depend on the host (SRC-7). The passphrase
+# goes on a descriptor, from a builtin: never an argument, the environment or a file.
+gpg_common=(--batch --quiet --no-tty --yes --pinentry-mode loopback --passphrase-fd 3 --no-symkey-cache)
+
+encrypt() {
+    gpg "${gpg_common[@]}" --symmetric --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
+        --s2k-cipher-algo AES256 --cipher-algo AES256 --compress-algo none \
+        --output "$2" "$1" 3< <(printf '%s' "$passphrase")
+}
+
+# Decrypt $1 to $2, and succeed only when gpg exited 0 AND said DECRYPTION_OKAY and GOODMDC (G5-2).
+# gpg writes the plaintext before it finds a file altered, and exits 0 for a file never encrypted
+# (R2-TST-1, EXECUTED). On failure the output is deleted and gpg_failure says why: a wrong
+# passphrase and a change in the first packet look the same to gpg, so they share one message.
+decrypt_verified() {
+    local status=$work/gpg.status rc=0
+    gpg "${gpg_common[@]}" --status-fd 4 --decrypt --output "$2" "$1" \
+        3< <(printf '%s' "$passphrase") 4>"$status" 2>"$work/gpg.err" || rc=$?
+    if (( rc == 0 )) && grep -q '^\[GNUPG:\] DECRYPTION_OKAY' "$status" && grep -q '^\[GNUPG:\] GOODMDC' "$status"; then return 0; fi # verified
+    [[ $2 == /dev/null ]] || rm -f "$2"
+    if ! grep -q '^\[GNUPG:\] BEGIN_DECRYPTION' "$status"; then
+        gpg_failure="the file is not encrypted"
+    elif ! grep -q '^\[GNUPG:\] PLAINTEXT' "$status"; then
+        gpg_failure="the passphrase is wrong, or the file was altered at its start"
+    else
+        gpg_failure="the file is damaged or was altered: it fails its integrity check"
+    fi
+    return 1
 }
 
 # The manifest's header lines that describe a database, as the restore compares them. One

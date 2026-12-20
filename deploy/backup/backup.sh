@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 # slice-05.md, "backup". Run by `docker compose run --rm backup`, on the postgres image.
 #
-# Build step 1 (this version): the database, unencrypted, into an archive in /backups. Step 2
-# encrypts it, and step 3 adds the key ring and the compose service. Each step is logged by name.
+# Build step 2 (this version): the database, encrypted, into one file in /backups. Step 3 adds the
+# key ring and the compose service. Each step is logged by name.
+#
+#   BACKUP_OWNER   uid:gid to give the file; the runbook passes the operator's own. Otherwise root's.
 set -euo pipefail
+# The .partial and the file are the operator's and no one else's: on a Linux host a bind-mounted
+# file is otherwise readable by every local account.
+umask 077
 script_name=backup
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 require_environment
+[[ -z ${BACKUP_OWNER:-} || $BACKUP_OWNER =~ ^[0-9]+:[0-9]+$ ]] || refuse "BACKUP_OWNER must be uid:gid, as \$(id -u):\$(id -g) prints"
+require_tmpfs
+read_passphrase confirm
+# gpg 2.4 has no memory-hard derivation, so the passphrase carries the protection (SRC-7).
+words=$(wc -w <<<"$passphrase")
+(( words >= 6 )) || refuse "the passphrase has $words word(s); a backup needs at least six, chosen by diceware"
 make_work_dir
 wait_for_server
 
@@ -66,16 +77,24 @@ if [[ $(awk '{print $3}' <<<"$owner") == 0 ]]; then
     echo "$script_name: WARNING: $BACKUP_OWNER_TABLE is empty. This backup was taken before enrolment, and a restore will refuse it." >&2
 fi
 
-# 5. One archive, under a temporary name.
-step "5 archive"
+# 5. One archive, encrypted, under a temporary name. The plaintext stays in the tmpfs.
+step "5 encrypt"
 latest=$(awk '$1 == "latest_migration" {print $2}' "$work/manifest")
-name="$BACKUP_DATABASE-$(date -u +%Y%m%dT%H%M%SZ)-${latest:-none}.tar"
-partial="$backups_dir/.$name.partial"
+name="$BACKUP_DATABASE-$(date -u +%Y%m%dT%H%M%SZ)-${latest:-none}.tar.gpg"
 [[ ! -e $backups_dir/$name ]] || fail "$name exists: two backups in one second. Run the backup again"
-tar -C "$work" -cf "$partial" manifest db.dump
+tar -C "$work" -cf "$work/archive.tar" manifest db.dump
+partial="$backups_dir/.$name.partial"
+encrypt "$work/archive.tar" "$partial"
 
-# 6. Read it back, and only then give it its name. A failure leaves nothing under it.
+# 6. Read it back by the restore's own test, and only then give it its name. A failure leaves
+#    nothing under it, and the cleanup removes the .partial.
 step "6 read back"
-[[ $(tar -tf "$partial" | sort | tr '\n' ' ') == "db.dump manifest " ]] || { rm -f "$partial"; fail "the archive does not read back"; }
+decrypt_verified "$partial" /dev/null || fail "the file does not read back: $gpg_failure"
+if [[ -n ${BACKUP_OWNER:-} ]]; then
+    chown "$BACKUP_OWNER" "$partial"
+else
+    echo "$script_name: the file is root's, mode 0600. Pass -e BACKUP_OWNER=\$(id -u):\$(id -g) to make it yours." >&2
+fi
 mv "$partial" "$backups_dir/$name"
+partial=
 echo "$script_name: wrote $name"
