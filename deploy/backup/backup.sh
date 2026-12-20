@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# slice-05.md, "backup". Run by `docker compose run --rm backup`, on the postgres image.
+#
+# Build step 1 (this version): the database, unencrypted, into an archive in /backups. Step 2
+# encrypts it, and step 3 adds the key ring and the compose service. Each step is logged by name.
+set -euo pipefail
+script_name=backup
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+require_environment
+make_work_dir
+wait_for_server
+
+# 1. One session opens the snapshot that the manifest and the dump share (DBS-3, EXECUTED). It
+#    stays open until pg_dump exits. lock_timeout: a deploy at the wrong moment otherwise makes a
+#    wait PostgreSQL cannot see, since one side of it is this script (R2-DBS-2, EXECUTED).
+step "1 snapshot"
+coproc SESSION { q -d "$BACKUP_DATABASE" 2>"$work/session.err"; }
+session_pid=$SESSION_PID
+to_session=${SESSION[1]}
+from_session=${SESSION[0]}
+echo "SET lock_timeout = '${BACKUP_LOCK_TIMEOUT:-30s}';" >&"$to_session"
+echo "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;" >&"$to_session"
+echo "SELECT pg_export_snapshot();" >&"$to_session"
+read -r -t 30 -u "$from_session" snapshot || fail "no snapshot: $(cat "$work/session.err")"
+[[ $snapshot =~ ^[0-9A-F-]+$ ]] || fail "not a snapshot id: $snapshot"
+
+# 2. The manifest, computed in that session.
+step "2 manifest"
+{
+    echo "\\o $work/manifest.db"
+    echo "SELECT 'database ' || current_database();"
+    echo "SELECT 'server_version_num ' || current_setting('server_version_num');"
+    echo "SELECT 'latest_migration ' || coalesce(($BACKUP_VERSION_QUERY), '');"
+    echo "\\i $ops_dir/checksum.sql"
+    echo "\\o"
+    echo "\\echo manifest-done"
+} >&"$to_session"
+read -r -t 600 -u "$from_session" done || fail "the manifest was not computed: $(cat "$work/session.err")"
+[[ $done == manifest-done ]] || fail "unexpected output from the session: $done"
+
+# 3. The database, in the same snapshot.
+step "3 dump"
+pg_dump --format=custom --snapshot="$snapshot" --lock-wait-timeout="${BACKUP_LOCK_TIMEOUT:-30s}" \
+    -d "$BACKUP_DATABASE" -f "$work/db.dump"
+echo "COMMIT;" >&"$to_session"
+exec {to_session}>&-
+wait "$session_pid" || fail "the snapshot's session ended badly: $(cat "$work/session.err")"
+
+{
+    echo "format 1"
+    echo "environment $BACKUP_ENVIRONMENT"
+    echo "time $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "pg_dump_version $(pg_dump --version | awk '{print $NF}')"
+    database_lines "$BACKUP_DATABASE"
+    cat "$work/manifest.db"
+} >"$work/manifest"
+
+while read -r line; do
+    [[ $line == table\ * ]] || continue
+    valid_table_line "$line" || fail "the manifest has a malformed line: $line"
+done <"$work/manifest"
+owner=$(grep "^table $BACKUP_OWNER_TABLE " "$work/manifest" || true)
+[[ -n $owner ]] || fail "the owner table $BACKUP_OWNER_TABLE is not in the database"
+if [[ $(awk '{print $3}' <<<"$owner") == 0 ]]; then
+    echo "$script_name: WARNING: $BACKUP_OWNER_TABLE is empty. This backup was taken before enrolment, and a restore will refuse it." >&2
+fi
+
+# 5. One archive, under a temporary name.
+step "5 archive"
+latest=$(awk '$1 == "latest_migration" {print $2}' "$work/manifest")
+name="$BACKUP_DATABASE-$(date -u +%Y%m%dT%H%M%SZ)-${latest:-none}.tar"
+partial="$backups_dir/.$name.partial"
+[[ ! -e $backups_dir/$name ]] || fail "$name exists: two backups in one second. Run the backup again"
+tar -C "$work" -cf "$partial" manifest db.dump
+
+# 6. Read it back, and only then give it its name. A failure leaves nothing under it.
+step "6 read back"
+[[ $(tar -tf "$partial" | sort | tr '\n' ' ') == "db.dump manifest " ]] || { rm -f "$partial"; fail "the archive does not read back"; }
+mv "$partial" "$backups_dir/$name"
+echo "$script_name: wrote $name"

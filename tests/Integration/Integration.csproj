@@ -31,6 +31,13 @@
     <None Include="ExpectedPrivileges\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- Slice 04 step 6: the snapshot's one query, also run by hand with psql in the published stack. -->
     <None Include="catalog-snapshot.sql" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Slice 05: the drill runs these very files in a container (S5-2), copied from the build output. -->
+    <None Include="..\..\deploy\backup\*" LinkBase="backup" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Slice 05 step 1: the image the AppHost pins, so the tests' containers are the app's image. -->
+    <Compile Include="..\..\src\AppHost\PostgresImage.cs" Link="PostgresImage.cs" />
   </ItemGroup>
 
   <ItemGroup>
