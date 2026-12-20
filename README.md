@@ -82,8 +82,8 @@ further, a fifth slice or the first real balance, needs its own commission.
 invented balances. One command writes an encrypted file holding the database and the key ring.
 Another restores it into an empty stack, and the deploy's Migrator then puts the logins and
 their grants back. A test in CI is the restore drill. The commission,
-[`slice-05.md`](specs/001-portfolio-platform/slice-05.md), was rewritten on 2026-12-20 to the
-review's eight rulings.
+[`slice-05.md`](specs/001-portfolio-platform/slice-05.md), was reviewed twice and
+rewritten to Kyle's ten rulings on 2026-12-20.
 
 ## Running it
 
