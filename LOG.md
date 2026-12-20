@@ -115,7 +115,14 @@ later; they are simply not the number the gate reads.
 | 2026-11-15 | gate · decision | — | 0.1 | Kyle's §5 and §6 recorded: all nine techniques ticked, STOP. Assessment status DECIDED, README status updated. Agent hours estimated |
 | **Total at the gate** | | **0** | **13.6** | Agent h as logged, the agent's own estimates; the assessment (section 2) compares them with SCO's ~12 |
 <!-- Slice 04 rows above. Total at its gate, 2026-11-15. -->
+
+### Slice 05 (commissioned here, 2026-11-16)
+
+| Date | Step | Kyle h | Agent h | What actually happened |
+|---|---|---|---|---|
 | 2026-11-16 | 0 · commission | — | 0.5 | Kyle reopened after slice 04's STOP: backup and restore (slice 03 D5), also for the template. Four rulings from options: on demand only; the database and the key ring; encrypted with a passphrase; logical pg_dump. slice-05.md first draft: backup and restore commands, the ordered restore (logins, data, the routine, key ring, check), the drill with eight mutations, five INFERRED gates for spike O. The postgres:18.3 image has pg_dump, gpg, openssl and tar, not age (EXECUTED). Awaiting its design review. Agent hours estimated |
+| 2026-11-16 | 0 · review | — | 0.6 | Four seats in parallel (DBS, SRC, TST, SCO): 57 findings -> 12 themes (C5-1..12), 3 blocking. Headline: the restore as drafted cannot run (the login routine needs a schema, nothing creates the database), the drill would test its own copy, and "equal" misses a lost database setting. G5-2 false: gpg emits plaintext before it refuses. Agent hours from the commit and file times, 06:19 to 06:55 |
+| 2026-12-20 | 0 · rulings and rewrite | — | 0.5 | Kyle ruled S5-1..8 (2026-12-17 and 12-20): restore without privileges and let the Migrator carry the security and the database's settings; one script per command on the postgres image; decrypt to tmpfs, six diceware words; sessions survive, a backup with no owner refused; no audit rows, no --replace; three narrower techniques, 6.0 h and a 3.5 h tripwire on restore. slice-05.md rewritten; departures listed in the review file. New gates G5-7, G5-8, G5-9. Agent hours estimated |
 <!-- Slice 05 rows above. Total at its gate. -->
 
 <!--

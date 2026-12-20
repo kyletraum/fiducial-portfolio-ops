@@ -21,162 +21,301 @@ need. Four rulings the same day, each chosen from options put to Kyle:
 **Data, and who builds:** as slice 04. Invented data only; the agent builds, under the same
 gate.
 
-**Status: FIRST DRAFT, awaiting its design review.** Nothing below is built. Claims about
+**Reviewed, 2026-11-16** ([`../review/slice-05-committee.md`](../review/slice-05-committee.md)).
+Four seats (DBS, SRC, TST, SCO) read the first draft, with 57 findings in 12 themes (`C5-1` to
+`C5-12`). Kyle ruled `S5-1` to `S5-8` on 2026-12-17 and 2026-12-20. **This document is the
+rewrite to those rulings, 2026-12-20.** A sentence citing `C5-n`, `S5-n` or a seat finding
+(`DBS-n`, `SRC-n`, `TST-n`, `SCO-n`) points there for its evidence. Where the rewrite departs
+from a finding's wording, that file says so under "Applied in the rewrite".
+
+**Status: REVIEWED, and rewritten to the rulings.** Nothing below is built. Claims about
 PostgreSQL, Docker, gpg and Aspire carry `D-029` markers; an `INFERRED` claim the design
 rests on is a gate (below).
 
 **What this slice is for, by the gate's rule** (a slice is for a technique, not because the
-next feature is obvious). Two techniques, stated narrowly:
+next feature is obvious). Three techniques, stated narrowly (`S5-8`):
 
-1. **A restore proved by a restore.** FR-9.2 and `testing.md` ask for a round trip; this
-   slice makes it a drill that fails for each way a backup can be useless: a missing
-   login, the wrong order, a key ring left behind, a truncated or altered file, a wrong
-   passphrase. "Equal" is defined before it is tested: the catalog snapshot of slice 04,
-   every table's rows by checksum, and a session from before the backup still signed in
-   after the restore.
-2. **Restoring a database whose security lives outside it.** The three logins, their
-   attributes and passwords are cluster-wide, so a dump of the database does not carry
-   them (`SCO-11`, carried from slice 04). The grants to them are in the dump, and fail
-   without them (`INFERRED`, gate `G5-1`). So the restore is an ordered procedure, not one
-   tool's run: the logins first, then the data, then the routine again.
+1. **Authenticated encryption, checked before anything is restored.** gpg releases plaintext
+   before it finds a file was altered (`C5-5`, `EXECUTED`). So the restore holds the output in
+   memory until gpg has exited 0.
+2. **What a logical dump does not carry:** the cluster's roles, the database's own settings and
+   privileges, and the key ring. Each needs a named owner, or a restore loses it silently.
+3. **One exported snapshot shared by the dump and its manifest,** so a backup taken while the
+   API writes can be checked when it is restored.
 
-A third is plausible: **authenticated encryption of an artifact, refused when altered.**
-It sits close to slice 03's secrets work; the review should say whether it is new.
+**Not counted again.** The mutation table is slice 02's "proving a defence by breaking it".
+The canary is slice 03's. The convergent login routine, and verifying by hashes, are slice
+04's (`SCO-3`). This slice uses all four and claims none.
 
-**Method:** `D-029`. **Built by:** the agent. **Estimate:** for the review to set. The
-agent's guess, to be replaced: about **8 logged agent hours**. **Ends in:** a written
-assessment and a full stop.
+**Method:** `D-029`. **Built by:** the agent. **Estimate** (`S5-8`): about **6.0 logged agent
+hours** for the build and the assessment, and **8.5–9.5** for the whole slice. **The
+tripwire:** stop and re-cut if the work on `restore`, summed over steps 1 to 3, passes **3.5 h
+logged**. `LOG.md` states that sum in each of those rows. **Ends in:** a written assessment
+and a full stop.
 
-**Built against:** `spec.md` FR-9.1, FR-9.2; `deployment.md` "Operations";
-`environments.md` "Backup and restore"; `testing.md` (the round trip); `security.md`
-"Secrets"; slice 04's README runbook "Database logins".
+**Built against:** `spec.md` FR-9.1, FR-9.2; `deployment.md` "Operations"; `environments.md`
+"Backup and restore"; `testing.md` (the round trip); `security.md` "Credentials", "Database",
+"Repository hygiene" and "Verification"; constitution VII, IX and X. This slice corrects
+`environments.md` "Backup and restore" ("a compressed dump" is an encrypted archive that also
+holds the key ring) and `security.md` "Database" and "Verification". It leaves the rest of the
+frozen documents alone.
 
 ---
 
 ## What the slice is
 
-**Two host commands, one test that is the drill, and a runbook.**
+**Two container scripts, one test class that is the drill, two additions to the Migrator, and a
+runbook.**
+
+### Where the commands live (`S5-2`)
+
+**One committed shell script per command**, `backup.sh` and `restore.sh`, run on the postgres
+image. It ships `pg_dump`, `pg_restore`, `gpg` 2.4.7, `tar` and `mountpoint` (`EXECUTED
+2026-11-16: docker run --rm postgres:18.3 sh -c 'command -v …; gpg --version'`).
+
+- **In the published stack** each is a one-shot compose service, run by `docker compose run
+  --rm`. It is declared by the AppHost in publish mode only, with:
+  - a **profile**, so `up` and `aspire deploy` never start it (`G5-6`);
+  - an **explicit entrypoint**. The image's own starts a second server when the first argument
+    begins with `-` (`SRC-4`);
+  - `service_healthy` on `postgres`, no dependency on the Migrator, and no restart policy;
+  - a **`tmpfs` work directory**, in which every plaintext is staged (`G5-8`).
+- **In CI** the drill runs **the same files** in a Testcontainers container of
+  `PostgresFixture.Image`. An app-model test, reading the model in publish mode, asserts that
+  both services' image is the postgres resource's and that constant, and pins their environment
+  names and mount targets.
+- **The image** is pinned by digest, in one place, because the tag is mutable and gpg is in it
+  by accident of its build (`SRC-10`). A test asserts gpg 2.4.x is there.
+- **The scripts hold nothing of this application's.** The database name, the directory of extra
+  files, its pattern, owner and modes, the environment's name and the table that must not be
+  empty all come from the service's environment.
+
+**The two host paths are mounted when the command runs**, `-v "<dir>:/backups"` and `-v
+"<file>:/run/passphrase:ro"`, and never declared in the AppHost. A declared bind mount
+publishes as an empty variable, and Compose then mounts `aspire-output/`, beside `.env`
+(`SRC-3`, `EXECUTED`). Each script **refuses**, saying why, when `/backups` is not a mount
+point, or holds `.env*`, a compose file, `.git` or `Portfolio.slnx`. `backup.sh` also refuses
+a directory it cannot write to.
+
+**Both commands run as `postgres`** and hold `POSTGRES_PASSWORD` in their environment, as the
+Migrator does. A restore creates a database, so it needs the superuser. The backup only reads;
+a read-only login for it is deferred (below).
+
+**Every script sets `pipefail`**, so a failure anywhere in a pipeline fails the step.
+
+### The passphrase (`S5-4`)
+
+- It is read by the script, from the mounted file or the terminal, and handed to gpg on a file
+  descriptor. It is **never** in `.env`, the deploy state, the compose file, a log, the manifest,
+  the environment or a process's arguments (`G5-4`). The mounted file is the path that can be
+  automated; at the terminal, `backup.sh` asks twice.
+- **`backup.sh` refuses fewer than six words.** gpg 2.4 has no memory-hard derivation, so the
+  passphrase carries the protection (`SRC-7`). The script counts words. It cannot tell whether
+  they were chosen at random, so the runbook says to use diceware. `restore.sh` has no floor.
+- **gpg's parameters are written out**, so the file does not depend on the host: `--s2k-mode 3
+  --s2k-digest-algo SHA512 --s2k-count 65011712 --s2k-cipher-algo AES256 --cipher-algo AES256
+  --compress-algo none --no-symkey-cache`, with `--pinentry-mode loopback`.
 
 ### `backup`
 
-One command, from the host, against the published stack while it runs:
+One command, against the published stack while it runs. Each step is logged by name:
 
-1. **The database**, by `pg_dump --format=custom` as `postgres`, of `portfolio_dev` only. A
-   custom-format dump is compressed and restorable selectively (`SOURCE`, the PostgreSQL 18
-   documentation). It is taken inside one snapshot, so it is consistent while the API writes
-   (`SOURCE`). It holds the migration history, so a restored database needs no migration.
-2. **The key ring**, the files under the API's `/home/app/keys` on `portfolio-dev-keys`, by
-   `tar`. It changes rarely (a new key every 90 days, `INFERRED`, gate `G5-3`), so taking it a
-   moment apart from the dump is accepted. The review should confirm that.
-3. **One file**: both parts and a manifest in one archive, **encrypted with gpg's symmetric
-   mode** and a passphrase. Its name carries the UTC time and the latest migration. It is
-   written to a directory **outside the repository**, which the command takes as an argument
-   and the README names (`environments.md`).
-4. **The manifest** records: the PostgreSQL and `pg_dump` versions, the latest migration,
-   each table's row count and checksum, the key ring's file names, the time, and the commit
-   the API image was built from. It holds **no** password, no key and no row.
+1. **Open the snapshot.** One session begins `REPEATABLE READ, READ ONLY` and calls
+   `pg_export_snapshot()`. It stays open until `pg_dump` exits.
+2. **The manifest**, computed in that session:
+   - the server's and `pg_dump`'s versions, the time, the environment's name and the database's;
+   - the latest migration;
+   - the database's encoding, locale and locale provider;
+   - each table's row count and checksum, over every table in every non-system schema, the list
+     read from the catalog;
+   - the key ring's file names, added after step 4.
 
-**Where it runs** is for the review. The postgres image ships `pg_dump`, `pg_restore`,
-`gpg`, `openssl` and `tar`, and not `age` (`EXECUTED 2026-11-16`, `postgres:18.3`). Options:
+   It holds **no** password, key or row.
+3. **The database**, by `pg_dump --format=custom --snapshot=<id>`. The dump and the manifest
+   then agree under writes (`DBS-3`, `EXECUTED`).
+4. **The key ring**, only `keys/*.xml`, from `portfolio-dev-keys` mounted read-only. The ring
+   gains a key about every 87 days, three days before that key is used, so taking it a moment
+   apart from the dump is safe (`SRC-8`, `SOURCE@dotnet/aspnetcore@547fc16`).
+5. **Encrypt** the three parts as one archive, to a `.partial` name in `/backups`.
+6. **Read it back:** decrypt to `/dev/null`, and on exit 0 rename it. The name carries the UTC
+   time and the latest migration. A failure leaves no file under the final name.
 
-- **a. A compose service** on the postgres image, run by `docker compose run --rm backup`.
-  It reaches the database by the internal network, mounts the key ring read-only and the
-  backup directory from the host. One command, as the host commands are. The AppHost
-  declares it, so the compose file stays complete on its own (slice 01 step 7).
-- **b. `docker compose exec postgres`**, piped to the host. No new service, but the key ring
-  is on another container's volume, and the host needs gpg.
-- **c. A .NET command in the Migrator's image**, which already holds the superuser's
-  connection. It would need the PostgreSQL client tools added to the image, and its own
-  encryption code.
+A backup whose owner table is empty is written **with a warning** that it cannot be restored
+(`S5-5`).
 
-The agent's recommendation is **a**: it needs nothing on the host but Docker.
+**The checksum has one definition**, in one SQL file that both scripts and the drill use
+(`DBS-4`, `EXECUTED`: equal on 18.3 and 19rc1 for all 15 tables):
 
-**The passphrase** is never in `.env`, the deploy state, the compose file, a log, the
-manifest or a process's arguments. It is read from the terminal, or from a file the command
-is given, inside the container (gpg's `--passphrase-file` or a pinentry, `INFERRED`, gate
-`G5-4`). A backup sitting beside `.env` must not be decryptable with what is in `.env`.
+```sql
+SET TimeZone='UTC'; SET DateStyle='ISO, YMD'; SET IntervalStyle='postgres';
+SET bytea_output='hex'; SET extra_float_digits=1;
+SELECT count(*), md5(coalesce(string_agg(x::text, E'\n' ORDER BY x::text COLLATE "C"), '')) FROM <table> x;
+```
 
 ### `restore`
 
-One command, from the host, into a stack that is **stopped and empty**: a fresh volume, or
-the old one after `down -v`. It **refuses** a database that has any table in `public`, and
-a key ring volume that has any file, and says which. Overwriting data is not a restore's
-job; the review should say whether a `--replace` is wanted.
+**Two commands, documented as one runbook step**, which meets FR-9.2 (`S5-2`): `docker compose
+run --rm restore`, then the deploy's own `up -d`. The first starts `postgres` and nothing else.
+On a new volume the server takes the `.env` file's `POSTGRES_PASSWORD`, which need not be the
+one the backup was taken under.
 
-The order, each step logged by name:
+**The script**, each step logged by name:
 
-1. **Decrypt and verify.** A wrong passphrase, a truncated file and an altered byte each
-   refuse before anything is written (gpg's integrity check, `INFERRED`, gate `G5-2`).
-2. **Read the manifest.** Refuse a dump from a newer PostgreSQL major version than the
-   server's.
-3. **Start PostgreSQL** on the empty volume. It is initialised with the `.env` file's
-   `POSTGRES_PASSWORD`, which need not be the one the backup was taken under.
-4. **Create the logins** by the Migrator's routine (`DatabaseLogins.EnsureAsync`), before
-   any data, so the dump's grants have someone to name.
-5. **`pg_restore`** as `postgres`, into the database the stack's environment names,
-   `--exit-on-error`, in one transaction (`--single-transaction`, `SOURCE`).
-6. **Run the Migrator** as a deploy does. It finds no migration pending, re-asserts every
-   grant and sets both passwords from `.env`. **So a backup restores onto a new machine
-   with new generated passwords.** The passwords are not in the backup and need not be
-   (`INFERRED`, gate `G5-5`).
-7. **Write the key ring** into the empty keys volume, owned by the API image's `app` user
-   (UID 1654, slice 03 step 7).
-8. **Check** the restored database against the manifest: the latest migration, each
-   table's row count and checksum. Any difference is a failed restore, named.
-9. **Start the API.** It serves the restored data. A session from before the backup is
-   still signed in.
+1. **Decrypt and verify.** Decrypt into the `tmpfs`. **Nothing reads the output until gpg has
+   exited 0.** On any other exit, delete it and refuse.
+2. **Read the manifest.** Refuse:
+   - a backup from a newer PostgreSQL major version than the server's. `pg_restore` itself does
+     not refuse one (`DBS-7`, `EXECUTED`);
+   - a backup from another environment (constitution X);
+   - **a backup with no owner** (`S5-5`): the manifest's row count for the owner table is 0. It
+     would reopen a spent setup code.
+3. **Check the target is empty.** The database does not exist, or exists with no object outside
+   the system schemas, as a failed step 5 leaves it. The keys volume has no file under `keys/`.
+   Otherwise refuse, and say which. **There is no `--replace`** (`S5-7`).
+4. **Create the database**, if it is not there: `TEMPLATE template0`, with the encoding and
+   locale from the manifest.
+5. **`pg_restore --no-privileges --single-transaction --exit-on-error`** (`S5-1`). A failure
+   leaves no object behind (`DBS-9`, `EXECUTED`).
+6. **Check** the database against the manifest: the encoding and locale, the latest migration,
+   and the row count and checksum of every table in **either** the manifest or the catalog. Any
+   difference is a failed restore, named.
+7. **Write the key ring**, last. The volume's root and `keys/` are set to `1654:1654`, the root
+   to mode `0750` and each key file to `0600`, as the API's image leaves them. A volume first
+   written by this container is otherwise root's (`SRC-5`, `EXECUTED`).
 
-**What a restore does not need:** the setup code (the owner is restored, so enrolment stays
-closed) and the old passwords. **What it needs:** the backup file, its passphrase, and the
-repository's compose files.
+A failure at step 6 or 7 leaves a database that step 3 refuses next time. The runbook's
+recovery is `down -v`, then the restore again.
 
-### The audit
+**Then `up -d`**, as any deploy. The Migrator:
 
-Both commands write to `audit_event`, as the host commands of slice 03 do: the backup after
-the dump's snapshot is taken (so it is not in its own dump), the restore after step 8. Each
-row records the kind, the time and the backup's name. **Never** the passphrase, the
-directory or a row count of a table. The review should say whether this belongs here or with
-`D17`.
+- **refuses a database holding a migration it does not know**, before anything else. This is
+  new here: the script has no .NET and cannot know the list. The API does not start, because it
+  waits for the Migrator to succeed. An **older** backup is migrated forward, which is why step
+  6 comes before the Migrator (`DBS-5`);
+- creates both logins, re-asserts every grant, revoke and role default, and sets both passwords
+  from `.env`. **So a backup restores onto a new machine with new generated passwords**
+  (`G5-5`);
+- **re-asserts the database's own settings** (`S5-3`): `ALTER DATABASE … SET timezone TO
+  'UTC'`, new here, beside the grants. The `IngestRun` migration that first set it stays.
 
-### The drill: one test, red for each way a backup is useless
+Until the Migrator has run, some revokes from `PUBLIC` are missing. The API is not running
+then, and only `postgres` can sign in.
 
-In Integration, on Testcontainers, so it runs in CI (FR-9.2: "verified by a test"):
+**Sessions survive** (`S5-5`): a session from before the backup is still signed in, within its
+seven days. So is one **revoked after** the backup, because the restore brings back the old
+security stamp. The runbook says what to do.
 
-- **Seed** invented data across every table: accounts, balances with restatements, imports,
-  the owner with a passkey, audit rows, saved reports, a session.
-- **Back up**, through the real command, on the image the compose file names.
-- **Restore** into a second, empty PostgreSQL container, through the real command.
-- **Assert equal:**
-  - every table's rows, by an ordered checksum per table (`md5` of the rows' text form);
-  - the migration history;
-  - each login's catalog snapshot, by slice 04's `catalog-snapshot.sql`, equal to
-    `ExpectedPrivileges`;
-  - the sequences' current values, so the next insert does not collide;
-  - the key ring: a cookie issued before the backup is accepted after the restore.
+**What a restore needs:** the backup file, its passphrase, and the repository's compose files.
+**What it does not need:** the old passwords or a setup code.
 
-**Seen failing**, each by a mutation of the restore or the file:
+### The drill: one test class, red for each way a backup is useless
+
+In Integration, on Testcontainers, so it runs in CI (FR-9.2: "verified by a test").
+
+**The setting:**
+- **Both servers run on the compose file's settings**: `scram-sha-256` for host and local, where
+  the image's default is trust (`TST-10`). An app-model test ties the values to the AppHost's.
+- **The target server runs on `timezone=Pacific/Kiritimati`.** On the image's UTC default, a
+  lost `timezone` setting shows nowhere (`DBS-2`, `EXECUTED`).
+- **The seed** leaves every table non-empty and every sequence used, and a catalog check fails
+  when a table added later has no seeded row (`SCO-12`). It writes the tables the app never
+  does as `postgres`.
+- **Each API has its own key directory.** The restored API's is empty until it is filled with
+  the files the restore wrote, and its stamp check runs on every request, so the cookie check
+  reads the restored user (`TST-7`).
+- **Volumes and containers carry the test's own names**, and are removed on failure too. The
+  developer's volumes are never mounted (`S-25b`).
+- **One real backup is shared** by the class. Rows refused before step 4 share one target and
+  each asserts it pristine before and after. Later rows get their own (`TST-11`).
+
+**The round trip:** back up and restore through the real scripts, run the built Migrator, start
+the API. **Equal means:**
+- every table's count and checksum, against the **manifest**, not the live source;
+- `pg_dump --schema-only` of both sides, as text: tables, views, functions, triggers,
+  constraints, indexes, comments and grants (`G5-7`);
+- the database's own state on both sides: every `pg_db_role_setting` row, its ACL, encoding,
+  locale and comment;
+- each login's catalog snapshot, equal to `ExpectedPrivileges`;
+- each sequence's next value above the highest in use;
+- the Migrator's output says `Applying 0 migration(s)`;
+- the key ring's file names equal the manifest's, with the owner and modes of step 7, listed
+  from a container;
+- a cookie from before the backup is accepted, and so is a passkey sign-in;
+- a cookie revoked after the backup is accepted too (`S5-5`).
+
+**Under concurrent writes:** a writer commits in a loop from before the backup until after it.
+The test asserts that at least one commit fell inside the backup, and that the restore's step 6
+passes (`TST-12`).
+
+**Seen failing.** A forged-backup helper, in the test project only, decrypts a real backup,
+changes one thing and re-encrypts it, so the change reaches the step that must catch it
+(`TST-8`). "Refused" in the rows for steps 1 to 3 means **all** of: a non-zero exit; the step
+and the cause named; no later step logged; the target's roles, objects and key files unchanged;
+and nothing left in the work directory. Never the exit code alone.
 
 | Mutation | Must fail with |
 |---|---|
-| Skip step 4, the logins | `pg_restore`'s error on the first grant, and nothing restored |
-| Run step 6 before step 5 | A named failure, not a database the Migrator re-created empty |
-| Skip step 7, the key ring | The old cookie refused |
-| Truncate the file by one byte | Refused at step 1, nothing written |
-| Flip one byte of the file | Refused at step 1, nothing written |
-| A wrong passphrase | Refused at step 1, nothing written |
-| A non-empty target | Refused before step 3, the target unchanged |
-| A table left out of the dump | Step 8 names the table |
+| One byte short | Refused at step 1 |
+| One byte changed: in the first packet; mid-file; in the last 22 bytes (three rows) | Refused at step 1 |
+| A wrong passphrase | Refused at step 1 |
+| The script with `gpg -d \| tar -x` and no `pipefail`, one byte short | The "refused at step 1" row goes red. This is the reason that row exists |
+| A manifest from a newer major version; from another environment | Refused at step 2 |
+| A backup taken before enrolment | Refused at step 2, naming the missing owner |
+| A non-empty target: a table in `public`; only the `reporting` schema; only a type; only a key file | Refused at step 3 |
+| The Migrator run before the restore | Refused at step 3, not merged into the Migrator's tables (`TST-6`) |
+| A damaged dump inside a valid archive | Step 5 fails, with no object left. Also pins `--single-transaction` |
+| A table's rows left out; a row count changed in the manifest | Step 6 names the table |
+| A table only in the target | Step 6 names the table |
+| The manifest computed outside the snapshot, with the writer running | Step 6 fails a good backup |
+| The checksum without its `SET`s, or without `coalesce` | Its own test, under a non-UTC zone and over an empty table |
+| The triggers left out of the restore | The schema comparison names `audit_event_append_only` |
+| The Migrator not run | The API login refused with `28P01`, and the snapshot differs |
+| The Migrator without its database settings | The database-state comparison names `timezone` |
+| A backup from a migration this build does not know | The Migrator refuses, by name |
+| A backup from one migration back | **Passes**: checked at step 6, then migrated forward |
+| The key ring left out, or another stack's | The old cookie refused, the log saying it could not be unprotected |
+| The key ring written as root | The owner listing |
+| A restore that failed at step 6, run again | Refused at step 3; after the volumes are removed, it passes |
 
-**Published, by hand:** a backup of the running stack, `down -v`, a restore from the file,
-the saved session still signed in, and slice 04's check script passing. Then the same file
-restored with a **different** `.env` (new passwords), to show step 6.
+Each row records how it was seen failing, by commit or by a switch that exists only in the test.
+
+**No secret leaks** (`TST-9`). A canary passphrase, and canary passwords for all three logins,
+are looked for in every encoding `SecretScan` knows, in:
+- every container's output and `docker inspect`. `POSTGRES_PASSWORD` in the environment of the
+  two commands and the server is accepted, and the test pins that;
+- the arguments and environment of every gpg call, recorded by a test-only `gpg` shim first on
+  `PATH`. Polling `ps` would be a race. The same one exception holds;
+- the manifest, the file's name, the output directory and the decrypted archive;
+- both servers' logs.
+
+**What CI does not show**, and the hand run below does: the hand-off from `restore` to the
+deploy, the services as Compose runs them, and the passphrase typed at a terminal.
+
+**Published, by hand:** a backup of the running stack, `down -v`, and a restore **with a new
+`.env`**, so new passwords. Recorded after it: the catalog snapshots, the schema and
+database-state comparisons, step 6's output, the saved session still signed in, a passkey
+sign-in, and slice 04's check script. Also that `up -d` starts neither command's service.
 
 ### The runbook
 
-README "Backup and restore": both commands, where the file goes, that it is a credential,
-where the passphrase lives and that losing it loses the backup, what a restore needs, the
-refusal over existing data, and that `down -v` is the one routine command that destroys data
-(`deployment.md`).
+README "Backup and restore":
+
+- the commands, as run, and where the file goes: **outside the repository**;
+- **the file is a credential.** Once decrypted it holds the key ring in plaintext, and those
+  keys, with the security stamp beside them, can mint the owner's session (`SRC-8`). A stolen
+  file can be attacked offline for ever;
+- six diceware words, where they are kept, and that losing them loses the backup;
+- **back up before a deploy that applies a migration** (`D5`, and `deployment.md`'s upgrade
+  path), and not during one: `pg_dump` holds a lock the migration waits for;
+- **before `down -v`, take a fresh backup** and keep it outside the stack (`S5-7`). `down -v` is
+  the one routine command that destroys data;
+- after a restore, run `revoke-sessions` **if any session was revoked since the backup**
+  (`S5-5`);
+- after a failed restore: `down -v`, and again. A newer backup than the code: restore with the
+  matching commit;
+- the memory the work directory takes, about the size of the dump, once the data is real;
+- the corrections: the logins table's "the Migrator only", and the line that says a restore
+  runs the Migrator **first**. It runs it after the data.
 
 ---
 
@@ -184,44 +323,44 @@ refusal over existing data, and that `down -v` is the one routine command that d
 
 - **No real data** (Kyle, 2026-11-16). Invented balances only. Admitting the first real
   balance stays its own commission.
-- **No schedule, no retention, no offsite copy** (Kyle, 2026-11-16). The command can be
-  scheduled by the host; nothing here does it. Trigger: the first real balance.
-- **No deploy parameters in the backup** (Kyle, 2026-11-16). Step 6 makes them unneeded.
+- **No schedule, no retention, no offsite copy** (Kyle, 2026-11-16). Trigger: the first real
+  balance. Two things wait with it: a **read-only login** for the backup (`SCO-9`), and
+  **encrypting to a public key**, so that a host with a schedule holds nothing that decrypts
+  (`SCO-17`).
+- **No deploy parameters in the backup** (Kyle, 2026-11-16). The Migrator makes them unneeded.
 - **No physical backup and no point-in-time recovery** (Kyle, 2026-11-16).
+- **No restore over existing data, and no `--replace`** (`S5-7`). The operator removes the
+  volumes first.
+- **No audit rows** (`S5-6`), so no new migration. Until `D17` is built, **the app keeps no
+  record that a restore happened**.
 - **No PostgreSQL major upgrade.** A logical dump makes one possible; doing it is its own
   slice.
 - **No export** (FR-9.4, FR-6.5). A backup is for this application to read back, not a format
   for the user to take elsewhere.
-- **No restore over existing data** unless the review rules a `--replace` in.
-
----
-
-## Step 0 — the spikes
-
-Each answers a gate below, on throwaway containers, before the step that needs it.
-
-| Spike | Question | Gate |
-|---|---|---|
-| O 1 | `pg_restore` of a dump whose grants name a missing role: what fails, and does `--single-transaction` leave nothing behind? | `G5-1` |
-| O 2 | gpg symmetric: does a truncated file, an altered byte and a wrong passphrase each fail with a non-zero exit before any plaintext is written to the pipe? | `G5-2` |
-| O 3 | The key ring: how often does Data Protection add a key, and does a restored ring accept a cookie issued before the backup? | `G5-3` |
-| O 4 | The passphrase: can gpg in a `docker compose run` container read it from a mounted file or the terminal, with nothing in `ps`, the environment or a log? | `G5-4` |
-| O 5 | A restore under new passwords: does the Migrator's routine, run after `pg_restore`, leave both logins working and the snapshot equal? | `G5-5` |
+- **No template is extracted here.** The pieces are written so that one can be: the two scripts,
+  the manifest, the checksum, the passphrase handling and the drill's shape.
 
 ---
 
 ## The build
 
-Each step merges green, as slices 01–04 did. A first cut, for the review to reorder:
+Each step merges green, as slices 01–04 did. The plain round trip is green before anything is
+encrypted (`SCO-14`), and **no plaintext backup command reaches the compose file**.
 
-1. **The spikes** (step 0).
-2. **`backup`**: the compose service in the AppHost, the dump, the key ring, the manifest,
-   the encryption. Tests: the file decrypts with its passphrase, holds both parts and a
-   manifest without a secret in it, and is consistent under concurrent writes.
-3. **`restore`**: the ordered procedure and its refusals. The drill and its mutations.
-4. **The audit rows**, if the review keeps them here.
-5. **The published stack and the runbook**, by hand, as above.
-6. **The assessment.**
+0. **What is still to be shown**, on throwaway containers: `G5-7` before step 1, `G5-6` and
+   `G5-8` before step 3. The review's probes answered the rest.
+1. **The round trip, unencrypted, in tests only.** The shared snapshot, the manifest and the
+   checksum; the restore's steps 2 to 6; the Migrator's database settings and its refusal of an
+   unknown migration; the seed check; "equal", but for the key ring and the sessions; the
+   concurrent writer.
+2. **The encryption.** gpg, the passphrase and its floor, the `tmpfs`, the read-back, the
+   refusals at step 1, the canary. `.gitignore` gains `backups/` and the file's extension.
+3. **The compose services and the key ring.** The AppHost's two services and the app-model
+   tests; the mount refusals; the key ring, its owner and modes; the cookies and the passkey;
+   the rest of the table.
+4. **The published stack and the runbook**, by hand, as above, with the corrections to the
+   README, `environments.md` and `security.md`.
+5. **The assessment.**
 
 ---
 
@@ -229,15 +368,18 @@ Each step merges green, as slices 01–04 did. A first cut, for the review to re
 
 Each item names the test that shows it and how that test was seen failing.
 
-1. **A backup is one command** and writes one encrypted file outside the repository, holding
-   the database, the key ring and a manifest with no secret in it.
-2. **A restore is one command** into an empty stack, in the order above, and refuses a
-   non-empty target.
-3. **The drill passes in CI** and is seen failing for each mutation in its table.
-4. **No secret leaks:** the passphrase in no log, argument, environment, manifest or file but
-   the one the operator gave; the passwords in no backup. Shown by a canary passphrase, as
-   slice 03's DoD 7 does for logs.
-5. **Published:** the round trip by hand, on the same `.env` and on a new one.
+1. **A backup is one command** and writes one encrypted file, holding the database, the key
+   ring and a manifest with no secret in it. It refuses a directory that is not mounted, or that
+   it can see is the repository's or the deployment's.
+2. **A restore is two commands, one runbook step**, into an empty stack, in the order above. It
+   refuses a non-empty target and a backup with no owner.
+3. **The drill passes in CI**, running the committed scripts on the image the AppHost names, and
+   is seen failing for each row of its table, by the step or check the row names. What CI does
+   not show is named above.
+4. **No secret leaks**, by the canary, in every place listed. The terminal path is shown by
+   hand.
+5. **Published:** the round trip by hand, on a new `.env`, with the results listed above
+   recorded.
 6. **The runbook** is in the README, and every command in it was run as written.
 7. **Nothing regressed.** Slices 01–04's DoD items hold. CI is green.
 8. **Each obligation below is done, or recorded as not done with a reason.**
@@ -246,15 +388,20 @@ Each item names the test that shows it and how that test was seen failing.
 
 ## Gates
 
-`INFERRED` claims the build rests on, each with what raises it:
-
-| Id | Claim | Raised by |
+| Id | Claim | Status |
 |---|---|---|
-| G5-1 | A dump's grants fail to restore without their roles, and `--single-transaction` leaves nothing behind | Spike O 1 |
-| G5-2 | gpg's symmetric mode refuses a truncated file, an altered byte and a wrong passphrase, before writing plaintext | Spike O 2 |
-| G5-3 | The key ring changes rarely enough to be taken apart from the dump, and a restored ring accepts an old cookie | Spike O 3 |
-| G5-4 | The passphrase can reach gpg in the container with nothing in `ps`, the environment or a log | Spike O 4 |
-| G5-5 | The Migrator after `pg_restore` makes a backup restorable under new passwords | Spike O 5 |
+| G5-1 | A dump's grants fail to restore without their roles, and `--single-transaction` leaves nothing behind | **Raised** (DBS, SRC, `EXECUTED`). Only its second half is still used (`S5-1`) |
+| G5-2 | ~~gpg refuses before writing plaintext~~ gpg exits non-zero for a truncated file, an altered byte and a wrong passphrase, **after** emitting plaintext in the first two; the restore holds the output until exit 0 | **First wording false; this one raised** (SRC-1, TST-5, `EXECUTED`) |
+| G5-3 | The key ring can be taken apart from the dump, and a restored ring accepts an old cookie | **First half raised** (SRC-8, `SOURCE`). The second by the drill, step 3 |
+| G5-4 | The passphrase can reach gpg with nothing in an argument, the environment or a file | **Raised** (SRC-7, `EXECUTED`): file, descriptor and terminal |
+| G5-5 | The Migrator after `pg_restore` makes a backup restorable under new passwords | **Raised** (DBS, `EXECUTED`) with the roles made first. Again in step 1, in `S5-1`'s order |
+| G5-6 | A profiled service survives `aspire publish`, and `aspire deploy` does not start it | **Raised** on a throwaway AppHost (SRC-4, `EXECUTED`). Again in this repository's, before step 3 |
+| G5-7 | After `pg_restore --no-privileges` and the Migrator's run, the schema dump, grants included, equals the source's | `INFERRED`. `S5-1` rests on it. Before step 1 |
+| G5-8 | The Compose publisher writes a `tmpfs` for a service, and it holds under `docker compose run`, which has no `--tmpfs` flag (`EXECUTED 2026-12-20: docker compose run --help`) | `INFERRED`: the publisher's `Service.Tmpfs` exists (`SOURCE@Aspire.Hosting.Docker 13.6.5`, the package's XML documentation). `S5-4` rests on it. Before step 3 |
+| G5-9 | A session cookie younger than the stamp interval is accepted without reading the user, and APIs with no `KeyPath` share one key directory | `INFERRED` (TST-7). The drill's setting avoids both. Step 3 |
+
+**If `G5-7` is false**, the Migrator's routine is missing a grant the source has. The fix is to
+the routine, not a return to restoring grants.
 
 ---
 
@@ -262,12 +409,16 @@ Each item names the test that shows it and how that test was seen failing.
 
 | From | Item | Here |
 |---|---|---|
-| slice 03, "Before the first real balance" 2 (`D5`) | The backup command | **Built here** (Kyle, 2026-11-16) |
-| slice 04, "Obligations" (`SCO-11`) | The restore recreates the logins before the data | **Built here**: restore step 4 |
+| slice 03, "Before the first real balance" 2 (`D5`) | The backup command, before a migration runs on a volume that matters | **Built here** (Kyle, 2026-11-16). The runbook carries the "before a migration" |
+| slice 04, "Obligations" (`SCO-11`) | The restore recreates the logins before the data | **Met another way** (`S5-1`): by the Migrator's routine after the data, not by an order |
 | slice 04 README, "A backup must bring the logins back before the data" | The runbook line | **Replaced** by the new runbook |
-| slice 03, "Before the first real balance" 1, 4, 5, 6 | Commission, `D17`, the dev page (`D9`), `C-389` | **Carried** |
 | `spec.md` FR-9.2 | Restore verified by a test | **Built here** |
-| slice 04 assessment §7 | `G4-1`, the full E2E, the host commands' login | **Carried**, unchanged |
+| slice 03, "Before the first real balance" 4 (`D17`) | The wider audit, as slice 04 widened it: report runs and `saved_report` changes, never the SQL text | **Carried, and widened** (`S5-6`): now including backup and restore. Trigger: real data. Until then nothing records a restore |
+| slice 03, "Before the first real balance" 1, 5, 6 | Commission, the dev page (`D9`), `C-389` | **Carried** |
+| slice 04, `S4-4`, and its assessment §6 and §7 | The catalog's names, revisited before the first real balance | **Carried** |
+| slice 03's review deferrals | Seven items, each with its trigger (`slice-03.md`, "Obligations") | **Carried**, unchanged |
+| slice 02 assessment, by way of slice 03 | Finer error boundaries and a web unit-test runner; the import's plan-to-write race; the bundle and the network split (`S-25a`) | **Carried**, unchanged |
+| slice 04 assessment §7 | `G4-1`; the full E2E; a 10,000-row table in the browser; the host commands' login; a declared parameter the statement never uses; the Dependabot rule for major versions | **Carried**, unchanged |
 
 ---
 
@@ -292,7 +443,7 @@ on the techniques limb and on Kyle's own judgement of what the slice taught.
 
 Write `slice-05-assessment.md`. It answers:
 
-- What did it cost, in both columns, against the estimate the review sets?
+- What did it cost, in both columns, against the estimate above, and did the tripwire hold?
 - Which of the gates were wrong once built?
 - For each mutation in the drill, was it seen failing, and how?
 - Which techniques did this slice teach that Kyle did not already have, each with its

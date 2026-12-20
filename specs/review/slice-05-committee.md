@@ -219,4 +219,25 @@ Recorded as Kyle gives them. 2026-12-17:
 | S5-5 | (2026-12-20) **Sessions, (a): they survive a restore, as commissioned.** The runbook says to run `revoke-sessions` after a restore if any session was revoked since the backup. The drill gains a cookie revoked after the backup, accepted after the restore. **The setup code: refuse.** The restore stops, by name, on a backup with no owner, before anything is written; the manifest records whether there is one, and the drill gains the case |
 | S5-6 | (2026-12-20) **(a): no audit rows here.** "The audit" and build step 4 are cut, and there is no migration 8. Backup and restore join `D17`'s list in the obligations, trigger real data, which says that until then the app keeps no record that a restore happened |
 | S5-7 | (2026-12-20) **(a): no `--replace`.** A restore always refuses a stack that holds data; the operator runs `down -v` first, which the runbook names as destructive. The runbook says to take a fresh backup, kept outside the stack, before `down -v` |
-| S5-8 | Open |
+| S5-8 | (2026-12-20) **Accepted: SCO's three techniques** (authenticated encryption checked before anything is restored; what a logical dump does not carry; one exported snapshot shared by the dump and its manifest), **the estimate** (about 6.0 logged for the build, 8.5–9.5 for the slice) **and the tripwire** (re-cut if the restore step passes 3.5 h logged) |
+
+## Applied in the rewrite, 2026-12-20
+
+`slice-05.md` is rewritten to the rulings and the themes. Where it departs from a finding's
+wording, or settles something no ruling covered:
+
+| Finding | What the rewrite does, and why |
+|---|---|
+| C5-8, SCO-13: the command refuses a path inside the repository | **It refuses what it can see**: `.env*`, a compose file, `.git` or `Portfolio.slnx` in the mounted directory. The script runs in a container and sees only the mount, so it cannot tell that some other directory is inside the clone. `.gitignore` covers that case |
+| DBS-5: the restore refuses a backup with a migration the code does not know | **The Migrator refuses it**, on the `up -d`. The script has no .NET and cannot know the list (`S5-2`). The API does not start |
+| DBS-5: an older backup, refuse or migrate forward | **Migrated forward**, after the check. The seat left this to Kyle, and it was not among `S5-1` to `S5-8` |
+| S5-5: the manifest records whether there is an owner | By the owner table's row count, which it already holds. `backup` also warns, so it is known before the restore is needed |
+| TST-13: a `portfolio_%` role makes a target non-empty | **Not checked.** The script is generic and creates no role (`S5-1`), and the Migrator repairs or refuses one it finds |
+| The draft's manifest: the commit the API image was built from | **Dropped.** Nothing in the build records a commit today. The latest migration is what a restore needs |
+| The draft's DoD 5: two published restores, on the same `.env` and a new one | **One, on a new `.env`**, which covers the other. It is part of the middle cut behind the 6.0 h (SCO) |
+| SCO-4: the tripwire on "the restore step" | Restore is now spread over steps 1 to 3 (SCO-14), so the 3.5 h is the sum over them |
+| DBS-4: compare counts only across major versions | **Not taken.** 18.3 and 19rc1 gave equal checksums, and a major upgrade is its own slice |
+
+**New gates from the rulings:** `G5-7` (`--no-privileges` and the Migrator give back every
+grant) and `G5-8` (a `tmpfs` through publish). `G5-5` was raised with the roles made first, so
+step 1 raises it again in `S5-1`'s order.
