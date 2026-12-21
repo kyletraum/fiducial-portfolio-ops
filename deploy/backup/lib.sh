@@ -6,6 +6,11 @@
 #   BACKUP_ENVIRONMENT                  this stack's environment; a restore refuses another's
 #   BACKUP_OWNER_TABLE                  schema.table that must hold a row (S5-5)
 #   BACKUP_VERSION_QUERY                SQL returning the schema's latest version (a migration id)
+#   BACKUP_FILES_ROOT                   the mounted volume holding the files kept beside the database
+#   BACKUP_FILES_DIR                    the directory of them inside it
+#   BACKUP_FILES_PATTERN                which of its files to take, one glob
+#   BACKUP_FILES_OWNER                  uid:gid a restore gives them, the directory and the volume's root
+#   BACKUP_FILES_ROOT_MODE, _DIR_MODE, _MODE   and the mode of each of the three
 #   BACKUP_WAIT_SECONDS                 how long to wait for the server (default 60)
 #
 # The passphrase is read from /run/passphrase, mounted read-only, or from the terminal. Never from
@@ -47,15 +52,38 @@ fail() {
 }
 
 # Anything set -e stops on is named by the step it stopped in, inside a function too (errtrace).
-# Named once: the trap fires again in each caller the failure passes through.
+# Named once: the trap fires again in each caller the failure passes through. And it exits 1, not
+# the command's own code: tar's is 2, which here means refused, with nothing written.
 set -o errtrace
-trap 'rc=$?; [[ -n ${failure_named:-} ]] || { failure_named=1; if work_full; then echo "$script_name: FAILED at step $current_step: $(full_message)" >&2; else echo "$script_name: FAILED at step $current_step: a command exited $rc" >&2; fi; }' ERR
+trap 'rc=$?; [[ -n ${failure_named:-} ]] || { failure_named=1; if work_full; then echo "$script_name: FAILED at step $current_step: $(full_message)" >&2; else echo "$script_name: FAILED at step $current_step: a command exited $rc" >&2; fi; }; (( BASH_SUBSHELL )) || exit 1' ERR
 
 require_environment() {
     local name
-    for name in PGHOST PGUSER BACKUP_DATABASE BACKUP_ENVIRONMENT BACKUP_OWNER_TABLE BACKUP_VERSION_QUERY; do
+    for name in PGHOST PGUSER BACKUP_DATABASE BACKUP_ENVIRONMENT BACKUP_OWNER_TABLE BACKUP_VERSION_QUERY \
+        BACKUP_FILES_ROOT BACKUP_FILES_DIR BACKUP_FILES_PATTERN BACKUP_FILES_OWNER BACKUP_FILES_ROOT_MODE BACKUP_FILES_DIR_MODE BACKUP_FILES_MODE; do
         [[ -n ${!name:-} ]] || refuse "$name is not set"
     done
+    files_dir=$BACKUP_FILES_ROOT/$BACKUP_FILES_DIR
+}
+
+# The host paths are mounted when the command runs, so a forgotten -v must be refused: a backup
+# written into the container goes with it. A directory holding a deployment or a repository is
+# refused too (SRC-3): the file is a credential, and one of those is served, synced or committed.
+require_mounts() {
+    local found
+    mountpoint -q "$backups_dir" ||
+        refuse "$backups_dir is not a mount. Name the host directory: -v \"<dir>:$backups_dir\""
+    found=$(find "$backups_dir" -mindepth 1 -maxdepth 1 \( -name '.env*' -o -name .git -o -name '*.sln' -o -name '*.slnx' \
+        -o -name 'compose*.y*ml' -o -name 'docker-compose*.y*ml' \) -printf '%f ')
+    [[ -z $found ]] ||
+        refuse "$backups_dir holds ${found% }, so it is a deployment's directory or a repository's. Keep backups in one of their own"
+    mountpoint -q "$BACKUP_FILES_ROOT" ||
+        refuse "$BACKUP_FILES_ROOT is not a mount, so the files kept beside the database are not there"
+}
+
+# A file's name as the manifest carries it, one to a line.
+valid_file_name() {
+    [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
 }
 
 # psql that stops on the first SQL error and prints bare values. psql otherwise exits 0

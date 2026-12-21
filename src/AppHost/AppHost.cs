@@ -48,7 +48,7 @@ postgres.PublishAsDockerComposeService((_, service) =>
     service.Deploy = MemoryLimit("256M");
 });
 
-var db = postgres.AddDatabase("portfolio", databaseName: "portfolio_dev");
+var db = postgres.AddDatabase("portfolio", databaseName: BackupSettings.Environment["BACKUP_DATABASE"]);
 
 // Slice 04 step 1a: the passwords of the API's and the reporting login, which the Migrator sets on
 // every run. persist: true, unlike the setup code: without it a fresh value is generated on every
@@ -129,8 +129,8 @@ api.PublishWithContainerFiles(web, "wwwroot");
 // Under `aspire run` the Api is a process, and keeps its keys in the user profile.
 if (builder.ExecutionContext.IsPublishMode)
 {
-    api.WithAnnotation(new ContainerMountAnnotation("portfolio-dev-keys", "/home/app", ContainerMountType.Volume, isReadOnly: false));
-    api.WithEnvironment("DataProtection__KeyPath", "/home/app/keys");
+    api.WithAnnotation(new ContainerMountAnnotation(BackupSettings.KeysVolume, "/home/app", ContainerMountType.Volume, isReadOnly: false));
+    api.WithEnvironment("DataProtection__KeyPath", $"/home/app/{BackupSettings.KeysDirectory}");
 }
 
 // Slice 03 step 2: the origins the Api's passkey check accepts (C3-23). Under `aspire run` the page
@@ -141,7 +141,51 @@ if (builder.ExecutionContext.IsPublishMode)
 else
     api.WithEnvironment("Auth__AllowedOrigins", web.GetEndpoint("http"));
 
+// Slice 05 step 3 (S5-2): the backup and the restore, one-shot services of the published stack, run
+// by `docker compose run --rm`. A backup reads the key ring; a restore writes it.
+if (builder.ExecutionContext.IsPublishMode)
+{
+    AddBackupCommand("backup", keysReadOnly: true);
+    AddBackupCommand("restore", keysReadOnly: false);
+}
+
 builder.Build().Run();
+
+// The two host paths, /backups and /run/passphrase, are NOT declared here: a declared bind mount
+// publishes as an empty variable, and Compose then mounts aspire-output/, beside .env (SRC-3). They
+// are given with -v when the command runs, and the scripts refuse without them.
+void AddBackupCommand(string name, bool keysReadOnly)
+{
+    var command = builder.AddContainer(name, PostgresImage.Repository, PostgresImage.Tag)
+        .WithImageSHA256(PostgresImage.Sha256)
+        .WithEnvironment("PGHOST", postgres.Resource.PrimaryEndpoint.Property(EndpointProperty.Host))
+        .WithEnvironment("PGPORT", postgres.Resource.PrimaryEndpoint.Property(EndpointProperty.Port))
+        .WithEnvironment("PGUSER", "postgres")
+        // The superuser's, as the Migrator holds it: a restore creates a database.
+        .WithEnvironment("PGPASSWORD", postgres.Resource.PasswordParameter)
+        .WithVolume(BackupSettings.KeysVolume, BackupSettings.FilesRoot, keysReadOnly)
+        // SourcePath is the one form that publishes the scripts whole: a source directory publishes an
+        // empty bind mount, and inline Contents have every $VAR replaced by Compose (R2-TST-3, EXECUTED).
+        .WithContainerFiles(BackupSettings.ScriptsDirectory, BackupSettings.Scripts.Select(file => new ContainerFile
+        {
+            Name = file,
+            SourcePath = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "../../deploy/backup", file)),
+        }))
+        .WaitFor(postgres)
+        .PublishAsDockerComposeService((_, service) =>
+        {
+            // A profile, so neither `up` nor `aspire deploy` ever starts it (G5-6).
+            service.Profiles = ["ops"];
+            // The script is in the entrypoint, so `run --rm restore <file>` appends its argument. bash
+            // by name: Compose ignores a config's mode, and the image's own entrypoint starts a second
+            // server when its first argument begins with "-" (SRC-4).
+            service.Entrypoint = ["bash", $"{BackupSettings.ScriptsDirectory}/{name}.sh"];
+            service.Tmpfs = [$"{BackupSettings.WorkDirectory}:size={BackupSettings.WorkSize},mode=0700"];
+            service.DependsOn["postgres"] = new() { Condition = "service_healthy" };
+        });
+    foreach (var (key, value) in BackupSettings.Environment)
+        command.WithEnvironment(key, value);
+}
 
 // S-34, deferred by slice 01 to "the first slice that runs an ingest batch" - without limits a
 // mis-sized ingest batch takes the host down. Measured 2026-10-18 on the published stack with no

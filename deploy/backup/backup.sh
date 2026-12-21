@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # slice-05.md, "backup". Run by `docker compose run --rm backup`, on the postgres image.
 #
-# Build step 2 (this version): the database, encrypted, into one file in /backups. Step 3 adds the
-# key ring and the compose service. Each step is logged by name.
+# The database and the files kept beside it (here the key ring), encrypted, into one file in
+# /backups. Each step is logged by name.
 #
 #   BACKUP_OWNER   uid:gid to give the file; the runbook passes the operator's own. Otherwise root's.
 set -euo pipefail
@@ -14,6 +14,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 require_environment
 [[ -z ${BACKUP_OWNER:-} || $BACKUP_OWNER =~ ^[0-9]+:[0-9]+$ ]] || refuse "BACKUP_OWNER must be uid:gid, as \$(id -u):\$(id -g) prints"
+require_mounts
+# Tried, not read from the mode: root passes a mode check that a read-only or squashed mount refuses.
+probe=$(mktemp "$backups_dir/.backup-probe.XXXXXX" 2>/dev/null) || refuse "$backups_dir cannot be written to"
+rm -f "$probe"
 require_tmpfs
 read_passphrase confirm
 # gpg 2.4 has no memory-hard derivation, so the passphrase carries the protection (SRC-7).
@@ -77,12 +81,28 @@ if [[ $(awk '{print $3}' <<<"$owner") == 0 ]]; then
     echo "$script_name: WARNING: $BACKUP_OWNER_TABLE is empty. This backup was taken before enrolment, and a restore will refuse it." >&2
 fi
 
+# 4. The files kept beside the database, only those of the pattern: an API writing one goes through
+#    a temporary name. Taken a moment apart from the dump, which is safe for a key ring: a key is
+#    made days before it is used (SRC-8).
+step "4 files"
+mkdir -m 700 "$work/files"
+shopt -s nullglob
+for path in "$files_dir"/$BACKUP_FILES_PATTERN; do
+    kept=${path##*/}
+    [[ -f $path && ! -L $path ]] || fail "$path is not a regular file"
+    valid_file_name "$kept" || fail "$files_dir holds a file whose name the manifest cannot carry"
+    cp -- "$path" "$work/files/$kept"
+    echo "file $kept" >>"$work/manifest"
+done
+shopt -u nullglob
+grep -q '^file ' "$work/manifest" || refuse "$files_dir has no $BACKUP_FILES_PATTERN. A backup without them would end every session"
+
 # 5. One archive, encrypted, under a temporary name. The plaintext stays in the tmpfs.
 step "5 encrypt"
 latest=$(awk '$1 == "latest_migration" {print $2}' "$work/manifest")
 name="$BACKUP_DATABASE-$(date -u +%Y%m%dT%H%M%SZ)-${latest:-none}.tar.gpg"
 [[ ! -e $backups_dir/$name ]] || fail "$name exists: two backups in one second. Run the backup again"
-tar -C "$work" -cf "$work/archive.tar" manifest db.dump
+tar -C "$work" -cf "$work/archive.tar" manifest db.dump files
 partial="$backups_dir/.$name.partial"
 encrypt "$work/archive.tar" "$partial"
 

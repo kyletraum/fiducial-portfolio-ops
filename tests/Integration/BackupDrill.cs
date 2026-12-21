@@ -6,7 +6,13 @@ using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
 using DotNet.Testcontainers.Volumes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using Portfolio.AppHost;
 using Portfolio.Infrastructure;
 using Testcontainers.PostgreSql;
 
@@ -24,9 +30,6 @@ namespace Portfolio.Integration;
 /// </remarks>
 public sealed class BackupDrill : IAsyncLifetime
 {
-    public const string Environment = "dev";
-    public const string OwnerTable = "public.identity_user";
-    public const string VersionQuery = "SELECT max(migration_id) FROM \"__EFMigrationsHistory\"";
     public const string RestrictKey = "drill";
 
     // The published compose file's settings: no trust, on host or socket (TST-10).
@@ -37,7 +40,7 @@ public sealed class BackupDrill : IAsyncLifetime
     readonly string id = Guid.NewGuid().ToString("N")[..8];
     readonly List<IAsyncDisposable> owned = [];
     INetwork network = null!;
-    IVolume backups = null!;
+    IVolume backups = null!, sourceFiles = null!, targetFiles = null!;
     IContainer tool = null!;
 
     /// <summary>The superuser's password, on every server here. Fresh per fixture, and a canary (TST-9).</summary>
@@ -63,6 +66,14 @@ public sealed class BackupDrill : IAsyncLifetime
 
     public PostgreSqlContainer Source { get; private set; } = null!;
 
+    /// <summary>
+    /// The source's Api, on its own key directory, whose files are on the source's volume too. Its owner
+    /// enrolled before the backup, by the real ceremony, with this passkey and this session.
+    /// </summary>
+    public WebApplicationFactory<Program> SourceApi { get; private set; } = null!;
+    public SoftAuthenticator Passkey { get; } = new(AuthFixture.Origin);
+    public string SessionCookie { get; private set; } = null!;
+
     /// <summary>The one real backup of the seeded source, taken through the script.</summary>
     public string BackupFile { get; private set; } = null!;
 
@@ -77,6 +88,12 @@ public sealed class BackupDrill : IAsyncLifetime
         backups = new VolumeBuilder().WithName($"s5-drill-{id}-backups").Build();
         await backups.CreateAsync(Ct);
         owned.Add(backups);
+        sourceFiles = new VolumeBuilder().WithName($"s5-drill-{id}-source-files").Build();
+        await sourceFiles.CreateAsync(Ct);
+        owned.Add(sourceFiles);
+        targetFiles = new VolumeBuilder().WithName($"s5-drill-{id}-target-files").Build();
+        await targetFiles.CreateAsync(Ct);
+        owned.Add(targetFiles);
 
         Source = Server("source");
         owned.Add(Source);
@@ -87,32 +104,102 @@ public sealed class BackupDrill : IAsyncLifetime
         var migrated = await MigratorProcessTests.RunAsync(ConnectionString(Source), ApiPassword, ReportingPassword);
         Outputs.Enqueue(migrated.Output);
         Assert.True(migrated.ExitCode == 0, migrated.Output);
+        await EnrolAsync();
         await ExecuteAsync(ConnectionString(Source), Seed);
 
         BackupFile = await BackupAsync();
         Manifest = await ManifestOfAsync(BackupFile);
     }
 
+    /// <summary>The owner, by the real ceremony, and then the key ring that signed the session, onto the source's volume.</summary>
+    async Task EnrolAsync()
+    {
+        var keys = NewDirectory();
+        var code = AuthFixture.NewSetupCode();
+        SourceApi = Api(Source, ApiPassword, ReportingPassword, keys, code);
+        owned.Add(SourceApi);
+        var enrolled = await Ceremony.EnrolAsync(AuthFixture.Client(SourceApi), Passkey, code);
+        Assert.True(enrolled.IsSuccessStatusCode, await enrolled.Content.ReadAsStringAsync(Ct));
+        SessionCookie = enrolled.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("__Host-portfolio=", StringComparison.Ordinal)).Split(';')[0];
+
+        var files = Directory.GetFiles(keys, "*.xml");
+        Assert.NotEmpty(files);
+        foreach (var file in files)
+            await tool.CopyAsync(await File.ReadAllBytesAsync(file, Ct), $"{SourceFiles}/keys/{Path.GetFileName(file)}", ct: Ct);
+        // As the Api leaves the volume: its image's dotfiles beside the ring, and a key half written.
+        await ShOk($"echo half > {SourceFiles}/keys/key-half.xml.tmp; echo home > {SourceFiles}/.bashrc; chown -R {BackupSettings.KeysOwner} {SourceFiles}");
+    }
+
+    /// <summary>
+    /// The real Api over one of these servers, with its own key directory (TST-7) and its stamp check on
+    /// every request, so an accepted cookie means that this ring and this user were read (G5-9).
+    /// </summary>
+    public WebApplicationFactory<Program> Api(PostgreSqlContainer server, string api, string reporting, string keyPath, string? setupCode = null, LogCapture? logs = null) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseEnvironment("Production")
+             .UseSetting("ConnectionStrings:portfolio", ConnectionString(server, user: DatabaseLogins.Api, secret: api))
+             .UseSetting("ConnectionStrings:reporting", ConnectionString(server, user: DatabaseLogins.Reporting, secret: reporting))
+             .UseSetting("Enrolment:SetupCode", setupCode ?? AuthFixture.NewSetupCode())
+             .UseSetting("Auth:AllowedOrigins", AuthFixture.Origin)
+             .UseSetting("Auth:StampValidationInterval", "00:00:00")
+             .UseSetting("DataProtection:KeyPath", keyPath)
+             .UseSetting("RateLimits:SignIn:PermitLimit", "100000");
+            b.ConfigureTestServices(s => s.AddSingleton<IStartupFilter, LoopbackConnection>());
+            // The app's own levels hide the line that says why a cookie was refused.
+            if (logs is not null)
+                b.ConfigureLogging(l => l.AddProvider(logs).AddFilter<LogCapture>("Microsoft.AspNetCore.Authentication", LogLevel.Information));
+        });
+
+    readonly List<string> directories = [];
+
+    /// <summary>An empty directory on this machine, removed with the fixture.</summary>
+    public string NewDirectory()
+    {
+        directories.Add(Directory.CreateTempSubdirectory("s5-drill-").FullName);
+        return directories[^1];
+    }
+
+    /// <summary>The key ring the restore wrote, copied out of its volume for an in-process Api to read.</summary>
+    public async Task<string> RestoredKeysAsync()
+    {
+        var directory = NewDirectory();
+        foreach (var name in (await ShOk($"ls {TargetFiles}/keys")).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            await File.WriteAllBytesAsync(Path.Combine(directory, name), Convert.FromBase64String((await ShOk($"base64 -w0 {TargetFiles}/keys/{name}")).Trim()), Ct);
+        return directory;
+    }
+
+    /// <summary>Where the two stacks' key ring volumes are mounted in the tool container. The compose services each mount their own at the second.</summary>
+    public const string SourceFiles = "/source-files";
+    public const string TargetFiles = BackupSettings.FilesRoot;
+
+    /// <summary>
+    /// The target's key volume as Docker first makes it, empty and root's. One volume serves every
+    /// target, since a container's mounts are fixed when it starts: a new target is a new stack.
+    /// </summary>
+    public Task EmptyTargetFilesAsync() => ShOk($"find {TargetFiles} -mindepth 1 -delete; chown 0:0 {TargetFiles}; chmod 755 {TargetFiles}");
+
     /// <summary>
     /// A container to run the scripts in, on the app's image, with the backups volume, the scripts at
     /// /ops, the shims first on PATH and the passphrase mounted. <paramref name="tmpfs"/>: null for none
-    /// at /work, "" for the default size, or tmpfs options such as "size=64k".
+    /// at /work, "" for the default size, or tmpfs options such as "size=64k". <paramref name="mount"/>:
+    /// how /backups is mounted: "rw", "ro" or "none".
     /// </summary>
-    public async Task<IContainer> ToolAsync(string name, string? tmpfs)
+    public async Task<IContainer> ToolAsync(string name, string? tmpfs, string mount = "rw")
     {
         var builder = new ContainerBuilder(PostgresFixture.Image)
             .WithName($"s5-drill-{id}-{name}")
             .WithNetwork(network)
             .WithEntrypoint("sleep", "infinity")
-            .WithVolumeMount(backups, "/backups")
+            .WithVolumeMount(sourceFiles, SourceFiles)
+            .WithVolumeMount(targetFiles, TargetFiles)
+            .WithEnvironment(BackupSettings.Environment)
             .WithEnvironment("PGUSER", "postgres")
             .WithEnvironment("PGPASSWORD", Superuser)
-            .WithEnvironment("BACKUP_DATABASE", PostgresFixture.Database)
-            .WithEnvironment("BACKUP_ENVIRONMENT", Environment)
-            .WithEnvironment("BACKUP_OWNER_TABLE", OwnerTable)
-            .WithEnvironment("BACKUP_VERSION_QUERY", VersionQuery)
             // The test-only shims first (R2-TST-9, TST-9); the image's own directories after them.
             .WithEnvironment("PATH", "/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/18/bin");
+        if (mount != "none")
+            builder = builder.WithVolumeMount(backups, "/backups", mount == "ro" ? AccessMode.ReadOnly : AccessMode.ReadWrite);
         if (tmpfs is not null)
             builder = builder.WithCreateParameterModifier(p => p.HostConfig.Tmpfs = new Dictionary<string, string> { ["/work"] = tmpfs });
         var container = builder.Build();
@@ -158,7 +245,7 @@ public sealed class BackupDrill : IAsyncLifetime
         """;
 
     /// <summary>
-    /// A row in every table the app has. The app never writes some of them (identity_user_claim,
+    /// A row in every table the app has; the owner and the passkey are the enrolment's. The app never writes some of them (identity_user_claim,
     /// _login, _token), so the seed does, as the superuser. Restatements, NULL against '', jsonb,
     /// bytea and odd text are there for the checksum to get wrong.
     /// </summary>
@@ -180,12 +267,9 @@ public sealed class BackupDrill : IAsyncLifetime
             SELECT (SELECT id FROM account ORDER BY id DESC LIMIT 1), DATE '2026-02-01' + g, g * 10.5, 'USD', 'import:csv', 'export', now(),
                    (SELECT id FROM ingest_run WHERE status = 'succeeded')
               FROM generate_series(1, 200) g;
-        INSERT INTO identity_user (id, user_name, normalized_user_name, email_confirmed, security_stamp, phone_number_confirmed, two_factor_enabled, lockout_enabled, access_failed_count)
-            VALUES ('u1', 'owner', 'OWNER', false, 'STAMP', false, false, false, 0);
-        INSERT INTO identity_user_claim (user_id, claim_type, claim_value) SELECT 'u1', 't' || g, CASE g WHEN 1 THEN NULL ELSE '' END FROM generate_series(1, 3) g;
-        INSERT INTO identity_user_login VALUES ('p', 'k', NULL, 'u1');
-        INSERT INTO identity_user_token VALUES ('u1', 'p', 'n', 'v');
-        INSERT INTO identity_user_passkey VALUES ('\x00ff10', 'u1', '{"b":1,"a":[1,2]}');
+        INSERT INTO identity_user_claim (user_id, claim_type, claim_value) SELECT u.id, 't' || g, '' FROM identity_user u, generate_series(1, 3) g;
+        INSERT INTO identity_user_login SELECT 'p', 'k' || g, CASE g WHEN 1 THEN NULL ELSE '' END, id FROM identity_user, generate_series(1, 2) g;
+        INSERT INTO identity_user_token SELECT id, 'p', 'n', 'v' FROM identity_user;
         INSERT INTO used_setup_code (sha256) VALUES (repeat('c', 64));
         INSERT INTO audit_event (kind, actor, environment) VALUES ('enrolment', 'owner', 'dev'), ('sign_in_succeeded', 'owner', 'dev');
         INSERT INTO saved_report (name, sql_text, parameters) VALUES ('invented', 'select 1', '[]'), ('second', 'select 2', '[]');
@@ -212,13 +296,14 @@ public sealed class BackupDrill : IAsyncLifetime
 
     int targets;
 
-    /// <summary>A fresh, empty target, removed with the fixture if the test does not dispose it first.</summary>
+    /// <summary>A fresh, empty target with an empty key volume, removed with the fixture if the test does not dispose it first.</summary>
     public async Task<Target> StartTargetAsync()
     {
         var alias = $"target{Interlocked.Increment(ref targets)}";
         var container = Server(alias, target: true);
         owned.Add(container);
         await container.StartAsync(Ct);
+        await EmptyTargetFilesAsync();
         return new Target(this, container, alias);
     }
 
@@ -228,10 +313,18 @@ public sealed class BackupDrill : IAsyncLifetime
     /// One target shared by the tests whose restore is refused before anything is written. Each asserts
     /// it pristine after, so one that wrote would fail there and not in the next test.
     /// </summary>
-    public async Task<Target> RefusalTargetAsync() => refusalTarget ??= await StartTargetAsync();
+    public async Task<Target> RefusalTargetAsync()
+    {
+        await EmptyTargetFilesAsync();
+        return refusalTarget ??= await StartTargetAsync();
+    }
 
     /// <summary>One target shared by the forgeries that fail at step 6. Each run's step 3 drops the last one's working database.</summary>
-    public async Task<Target> CheckTargetAsync() => checkTarget ??= await StartTargetAsync();
+    public async Task<Target> CheckTargetAsync()
+    {
+        await EmptyTargetFilesAsync();
+        return checkTarget ??= await StartTargetAsync();
+    }
 
     public sealed record Target(BackupDrill Drill, PostgreSqlContainer Container, string Alias)
     {
@@ -254,7 +347,7 @@ public sealed class BackupDrill : IAsyncLifetime
         var backup = script.EndsWith("backup.sh");
         if (backup)
             await PaceAsync();
-        var run = await on.ExecAsync(["env", $"PGHOST={host}", .. environment, "bash", script.StartsWith('/') ? script : $"/ops/{script}", .. args], Ct);
+        var run = await on.ExecAsync(["env", $"PGHOST={host}", $"BACKUP_FILES_ROOT={(backup ? SourceFiles : TargetFiles)}", .. environment, "bash", script.StartsWith('/') ? script : $"/ops/{script}", .. args], Ct);
         if (backup)
             lastBackup = DateTime.UtcNow;
         Outputs.Enqueue(Output(run));
@@ -348,15 +441,15 @@ public sealed class BackupDrill : IAsyncLifetime
 
     /// <summary>
     /// A copy of the real backup with one thing changed (TST-8), written as <paramref name="name"/>:
-    /// decrypted, <paramref name="change"/> run in a directory holding <c>manifest</c> and
-    /// <c>db.dump</c>, and encrypted again, so the change reaches the step that must catch it.
+    /// decrypted, <paramref name="change"/> run in a directory holding <c>manifest</c>,
+    /// <c>db.dump</c> and <c>files/</c>, and encrypted again, so the change reaches the step that must catch it.
     /// </summary>
     public async Task<string> ForgeAsync(string name, string change)
     {
         await ShOk($"""
             d=$(mktemp -d /work/forge.XXXXXX); {Unpack(BackupFile)}; cd "$d"
             {change}
-            tar -cf archive.tar manifest db.dump
+            tar -cf archive.tar manifest db.dump files
             {Encrypt} --output /backups/{name} archive.tar; cd /; rm -rf "$d"
             """);
         return name;
@@ -449,5 +542,7 @@ public sealed class BackupDrill : IAsyncLifetime
     {
         foreach (var resource in Enumerable.Reverse(owned))
             await resource.DisposeAsync();
+        foreach (var directory in directories)
+            Directory.Delete(directory, recursive: true);
     }
 }

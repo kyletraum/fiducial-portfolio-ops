@@ -38,6 +38,8 @@
   <ItemGroup>
     <!-- Slice 05 step 1: the image the AppHost pins, so the tests' containers are the app's image. -->
     <Compile Include="..\..\src\AppHost\PostgresImage.cs" Link="PostgresImage.cs" />
+    <!-- Step 3: what the AppHost tells the two scripts, so the drill tells them the same. -->
+    <Compile Include="..\..\src\AppHost\BackupSettings.cs" Link="BackupSettings.cs" />
   </ItemGroup>
 
   <ItemGroup>
