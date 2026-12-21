@@ -16,3 +16,6 @@ web/src/api/schema.d.ts text eol=lf
 *.sh text eol=lf
 # The pre-commit hook is a shell script with no extension, so the rule above misses it.
 .githooks/* text eol=lf
+# Slice 05: the backup scripts' SQL is read by psql, whose meta-commands (\gexec) would take a
+# carriage return as part of the line.
+deploy/backup/* text eol=lf

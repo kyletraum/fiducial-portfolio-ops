@@ -128,8 +128,15 @@ documentation rather than left for someone to discover.
 
 ### Backup and restore
 
-Backup is a single documented command producing a compressed dump, and it must
-be automatable. Restore is a single documented command.
+*(Corrected by slice 05, 2026-12-21.)* Backup is a single documented command. It
+produces **one encrypted archive**, holding a logical dump of the database, the
+data-protection key ring, and a manifest of row counts and checksums. It can be
+automated: the passphrase is read from a mounted file or typed at a terminal. Nothing
+schedules it yet.
+
+Restore is one documented step of two commands: the restore, into an **empty** stack,
+then the start, whose Migrator puts back the logins, their grants and the database's
+settings. The runbook is the README's "Backup and restore".
 
 **Restore is verified by a test** (FR-9.2), not merely documented: CI backs up a
 seeded database, restores into a fresh one, and asserts the contents match. An

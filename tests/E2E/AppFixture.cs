@@ -21,6 +21,14 @@ public class AppFixture : IAsyncLifetime
 {
     static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// One stack starts at a time. Every class has its own, and xunit starts the classes together:
+    /// eight at once left Docker too slow to answer Aspire's health check, and ran eight
+    /// `npm install`s in the one web/node_modules, which broke a stale one (EXECUTED 2026-12-21).
+    /// Started stacks still run side by side.
+    /// </summary>
+    static readonly SemaphoreSlim Starting = new(1, 1);
+
     DistributedApplication? app;
     IPlaywright? playwright;
     readonly CancellationTokenSource stopping = new();
@@ -41,6 +49,13 @@ public class AppFixture : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
+        await Starting.WaitAsync();
+        try { await StartAsync(); }
+        finally { Starting.Release(); }
+    }
+
+    async Task StartAsync()
+    {
         using var timeout = new CancellationTokenSource(StartupTimeout);
 
         // Playwright's own browser, installed in-process: no PowerShell script needed (step 1's
@@ -49,6 +64,9 @@ public class AppFixture : IAsyncLifetime
         if (installed != 0) throw new InvalidOperationException($"playwright install chromium exited {installed}");
 
         var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AppHost>(timeout.Token);
+        // Wait for a Docker that is slow to answer. The default gives up at the first check, and calls
+        // it unhealthy, when the Integration project's containers are starting beside this.
+        builder.Configuration["DcpPublisher:ContainerRuntimeInitializationTimeout"] = "00:02:00";
         builder.Configuration["Parameters:setup-code"] = SetupCode;
         // Slice 04: set, so the AppHost's persist: true never writes a test's passwords into the
         // developer's user secrets.

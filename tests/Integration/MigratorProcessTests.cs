@@ -76,6 +76,63 @@ public class MigratorProcessTests
         Assert.DoesNotContain(secret, log);
     }
 
+    /// <summary>
+    /// slice-05.md (S5-3, R2-DBS-3): a restore loses the database's time zone, because the migration
+    /// that set it is in the restored history and does not run again. The Migrator puts it back on
+    /// every run, and its own sessions are UTC before it has, so migrating an older backup forward is
+    /// done in UTC. On a server whose own zone is not UTC, or neither would show.
+    /// </summary>
+    [Fact]
+    public async Task The_Migrator_runs_in_UTC_and_puts_back_the_databases_time_zone()
+    {
+        await using var container = new PostgreSqlBuilder(PostgresFixture.Image).WithDatabase(PostgresFixture.Database)
+            .WithCommand("-c", "timezone=Pacific/Kiritimati").Build();
+        await container.StartAsync(Ct);
+        var first = await RunMigratorAsync(container, PostgresFixture.NewPassword(), PostgresFixture.NewPassword());
+        Assert.True(first.ExitCode == 0, first.Output);
+
+        // What a restore leaves: the history says the migration ran, and the setting is gone.
+        await ExecuteAsync(container, "ALTER DATABASE portfolio_dev RESET timezone");
+        Assert.Equal("Pacific/Kiritimati", await NewSessionScalarAsync(container, "SHOW timezone"));
+
+        var second = await RunMigratorAsync(container, PostgresFixture.NewPassword(), PostgresFixture.NewPassword());
+
+        Assert.True(second.ExitCode == 0, second.Output);
+        Assert.Contains("Session time zone: UTC.", second.Output);
+        Assert.Equal("UTC", await NewSessionScalarAsync(container, "SHOW timezone"));
+    }
+
+    /// <summary>
+    /// slice-05.md, "Then up -d": a database written by newer code, such as a newer backup restored,
+    /// is refused before anything touches it. Today's EF finds nothing pending in it and the Api would
+    /// start on a schema it was not built for (R2-DBS, EXECUTED). The id is built at run time.
+    /// </summary>
+    [Fact]
+    public async Task The_Migrator_refuses_a_database_from_newer_code()
+    {
+        await using var container = await StartAsync();
+        var first = await RunMigratorAsync(container, PostgresFixture.NewPassword(), PostgresFixture.NewPassword());
+        Assert.True(first.ExitCode == 0, first.Output);
+        var future = $"{DateTime.UtcNow.Year + 100}{new string('0', 10)}_FromNewerCode";
+        await ExecuteAsync(container, $"INSERT INTO \"__EFMigrationsHistory\" (migration_id, product_version) VALUES ('{future}', '10.0.0')");
+
+        var second = await RunMigratorAsync(container, PostgresFixture.NewPassword(), PostgresFixture.NewPassword());
+
+        Assert.NotEqual(0, second.ExitCode);
+        Assert.Contains($"this build does not know: {future}", second.Output);
+        Assert.DoesNotContain("Applying", second.Output);
+    }
+
+    /// <summary>A new, unpooled session: a pooled one keeps the zone it started with.</summary>
+    static async Task<string?> NewSessionScalarAsync(PostgreSqlContainer container, string sql)
+    {
+        var unpooled = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Pooling = false };
+        await using var connection = new NpgsqlConnection(unpooled.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return (string?)await command.ExecuteScalarAsync(Ct);
+    }
+
     static async Task<PostgreSqlContainer> StartAsync()
     {
         var container = new PostgreSqlBuilder(PostgresFixture.Image).WithDatabase(PostgresFixture.Database).Build();
@@ -110,8 +167,11 @@ public class MigratorProcessTests
         await command.ExecuteNonQueryAsync(Ct);
     }
 
+    static Task<(int ExitCode, string Output)> RunMigratorAsync(PostgreSqlContainer container, string apiPassword, string reportingPassword) =>
+        RunAsync(container.GetConnectionString(), apiPassword, reportingPassword);
+
     /// <summary>The Migrator as compose runs it: its own build output, configured only by environment.</summary>
-    static async Task<(int ExitCode, string Output)> RunMigratorAsync(PostgreSqlContainer container, string apiPassword, string reportingPassword)
+    internal static async Task<(int ExitCode, string Output)> RunAsync(string connectionString, string apiPassword, string reportingPassword)
     {
         var start = new ProcessStartInfo("dotnet", [MigratorDll()])
         {
@@ -119,7 +179,7 @@ public class MigratorProcessTests
             RedirectStandardError = true,
             Environment =
             {
-                ["ConnectionStrings__portfolio"] = container.GetConnectionString(),
+                ["ConnectionStrings__portfolio"] = connectionString,
                 ["DatabaseLogins__ApiPassword"] = apiPassword,
                 ["DatabaseLogins__ReportingPassword"] = reportingPassword,
                 ["DOTNET_ENVIRONMENT"] = "Production",
