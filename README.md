@@ -95,7 +95,7 @@ Needs the .NET 10 SDK, Docker, Node 24, and the Aspire CLI (`dotnet tool install
 
 ```sh
 aspire run                     # the whole stack; the dashboard link is printed
-dotnet test --solution Portfolio.slnx   # every layer, including the E2E (about a minute)
+dotnet test --solution Portfolio.slnx   # every layer, including the E2E (seven to eight minutes)
 ```
 
 `aspire run` keeps its data in the Docker volume `portfolio-dev-pgdata`. Tests never mount
