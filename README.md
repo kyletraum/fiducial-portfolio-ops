@@ -78,8 +78,11 @@ its gate is decided (2026-11-15): STOP.** See
 [`slice-04-assessment.md`](specs/001-portfolio-platform/slice-04-assessment.md). Anything
 further, a fifth slice or the first real balance, needs its own commission.
 
-**Slice 05 is commissioned (2026-11-16) and built (2026-12-21); its assessment and gate are still
-to come.** It is backup and restore, over invented balances. One command writes an encrypted file holding the database and the key ring.
+**Slice 05 is commissioned (2026-11-16) and built (2026-12-21), and
+its gate is decided (2026-12-21): STOP.** See
+[`slice-05-assessment.md`](specs/001-portfolio-platform/slice-05-assessment.md). Anything further,
+a sixth slice or the first real balance, needs its own commission. The slice is backup and restore,
+over invented balances. One command writes an encrypted file holding the database and the key ring.
 Another restores it into an empty stack, and the deploy's Migrator then puts the logins and
 their grants back. A test in CI is the restore drill. The commission,
 [`slice-05.md`](specs/001-portfolio-platform/slice-05.md), was reviewed twice and

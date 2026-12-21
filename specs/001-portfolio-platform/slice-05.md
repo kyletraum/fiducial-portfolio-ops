@@ -37,7 +37,7 @@ shared-snapshot mutation made able to go red, step 3's refusals given their own 
 home kept in the work directory, the locale provider carried through, the work directory's size
 stated and a full one named, and the backup file made `0600` with an owner the operator gives.
 
-**Status: BUILT, steps 0 to 4 (2026-12-21); the assessment is owed.** Claims about
+**Status: BUILT (2026-12-21), and assessed in [`slice-05-assessment.md`](slice-05-assessment.md). The gate is decided: STOP.** Claims about
 PostgreSQL, Docker, gpg and Aspire carry `D-029` markers; an `INFERRED` claim the design
 rests on is a gate (below).
 
