@@ -4,6 +4,8 @@
 // and at publish the built web app is served by the Api from wwwroot.
 using Aspire.Hosting.Docker.Resources.ServiceNodes;
 using Aspire.Hosting.Docker.Resources.ServiceNodes.Swarm;
+using Aspire.Hosting.Pipelines;
+using Microsoft.Extensions.DependencyInjection;
 using Portfolio.AppHost;
 
 var builder = DistributedApplication.CreateBuilder(args);
@@ -147,6 +149,21 @@ if (builder.ExecutionContext.IsPublishMode)
 {
     AddBackupCommand("backup", keysReadOnly: true);
     AddBackupCommand("restore", keysReadOnly: false);
+
+    // The publisher copies a SourcePath file without overwriting, so the second `aspire deploy` into
+    // aspire-output/ failed on the first one's copies (EXECUTED 2026-12-21, slice 05 step 4). Remove
+    // those, by name, just before it writes them again.
+#pragma warning disable ASPIREPIPELINES001, ASPIREPIPELINES004 // the pipeline's API is marked experimental
+    builder.Pipeline.AddStep("remove-published-backup-scripts", context =>
+    {
+        var output = context.Services.GetRequiredService<IPipelineOutputService>().GetOutputDirectory();
+        foreach (var command in new[] { "backup", "restore" })
+            foreach (var script in BackupSettings.Scripts)
+                if (Path.Combine(output, command, script) is var copy && File.Exists(copy))
+                    File.Delete(copy);
+        return Task.CompletedTask;
+    }, requiredBy: "publish-compose");
+#pragma warning restore ASPIREPIPELINES001, ASPIREPIPELINES004
 }
 
 builder.Build().Run();

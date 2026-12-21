@@ -37,7 +37,7 @@ shared-snapshot mutation made able to go red, step 3's refusals given their own 
 home kept in the work directory, the locale provider carried through, the work directory's size
 stated and a full one named, and the backup file made `0600` with an owner the operator gives.
 
-**Status: REVIEWED TWICE, and rewritten to the rulings.** Nothing below is built. Claims about
+**Status: BUILT, steps 0 to 4 (2026-12-21); the assessment is owed.** Claims about
 PostgreSQL, Docker, gpg and Aspire carry `D-029` markers; an `INFERRED` claim the design
 rests on is a gate (below).
 
@@ -270,7 +270,7 @@ one the backup was taken under.
 8, key files are there, which step 3 refuses: `down -v`, then again. In either case **not `up
 -d`**, which would start a new, empty application.
 
-**Then `up -d`**, as any deploy. The Migrator:
+**Then `up -d`**, or `aspire deploy` on a new machine (build step 4). The Migrator:
 
 - **runs on its own connection in UTC** (`R2-DBS-3`), because an older backup is migrated before
   the database's setting is back, and a pooled session keeps the server's zone (`EXECUTED`);
@@ -487,6 +487,34 @@ encrypted (`SCO-14`), and **no plaintext backup command reaches the compose file
    the rest of the table.
 4. **The published stack and the runbook**, by hand, as above, with the corrections to the
    README, `environments.md` and `security.md`.
+
+   > **BUILT 2026-12-21** [`EXECUTED`, Windows 11 (10.0.26300), Docker Desktop, Aspire CLI 17.0.2
+   > over the 13.6.5 packages]. On two throwaway stacks, each a clone at its own path, so with its
+   > own project, volumes and deploy state. The developer's stack was not touched.
+   > - **The source:** `aspire deploy`, then `PublishedStackTests` enrolled an owner and added an
+   >   account and a balance. The deploy started neither command's service.
+   > - **The passphrase at a terminal:** a real console (ConPTY), its keys sent by a program, in
+   >   PowerShell and in Git Bash. Two entries that differ were refused; the words never showed.
+   > - **The same machine:** a restore over the running stack refused at step 3; `down -v`; a wrong
+   >   passphrase refused at step 1; the restore; `up -d`.
+   > - **A new `.env`:** the second clone, with four newly generated secrets.
+   > - **After each:** every table's count and checksum, the schema dump, the database's own state
+   >   and settings, the key ring's names, owner and modes, and both catalog snapshots (50 and 26
+   >   lines, equal to `ExpectedPrivileges`) equal the source's. The Migrator applied 0 migrations.
+   > - **On the new `.env`, in a browser** (`The_restored_stack_keeps_the_session_the_balance_and_the_passkey`):
+   >   the session revoked at the source after the backup is signed in, the balance is shown, and the
+   >   passkey signs in. Both logins connect on their new passwords. No password, setup code or
+   >   passphrase in any log.
+   > - **Slice 04's check script** was never committed. Its snapshot, login and log checks are the
+   >   ones above; its report refusals were not repeated.
+   > - **Found, a defect merged in step 3:** every deploy but the first failed. The publisher copies
+   >   the scripts into `aspire-output/` without overwriting. A pipeline step now removes the old
+   >   copies first, and a test publishes over an earlier deploy's files, seen failing without it.
+   > - **Found, for the runbook:** a new machine cannot use "`restore`, then `up -d`". A full deploy
+   >   makes the database, which the restore refuses, so the files come from
+   >   `aspire do prepare-compose`. That step names an image tag only the deploy creates, so the
+   >   second command is `aspire deploy`. The order was then run again from nothing, clean.
+   > - **Found, for the runbook:** Git Bash rewrites `/backups`, and the script refuses the lost mount.
 5. **The assessment.**
 
 ---
@@ -524,7 +552,7 @@ Each item names the test that shows it and how that test was seen failing.
 | G5-3 | The key ring can be taken apart from the dump, and a restored ring accepts an old cookie | **Raised**: the first half (SRC-8, `SOURCE`), the second (R2-TST, `EXECUTED`) |
 | G5-4 | The passphrase can reach gpg with nothing in an argument, the environment or a file | **Raised** (SRC-7, `EXECUTED`): file, descriptor and terminal |
 | G5-5 | The Migrator after `pg_restore` makes a backup restorable under new passwords | **Raised**, in `S5-1`'s order (R2-DBS, R2-TST, `EXECUTED`) |
-| G5-6 | A profiled service survives `aspire publish`, and `aspire deploy` does not start it | **Raised** on a throwaway AppHost (SRC-4, `EXECUTED`), and **again in this repository's** (build step 0, 2026-12-20, `EXECUTED`): a profiled probe service, published in-process to a scratch directory, carried `profiles: [ops]`, its `tmpfs` and `service_healthy`; `config --services` without the profile listed postgres, migrator and api only; `up --dry-run -d` never named it; `run --dry-run --rm` started postgres and waited for it healthy. `aspire deploy` itself was not run, to leave the developer's stack alone: it runs `up` on the same file |
+| G5-6 | A profiled service survives `aspire publish`, and `aspire deploy` does not start it | **Raised** on a throwaway AppHost (SRC-4, `EXECUTED`), and **again in this repository's** (build step 0, 2026-12-20, `EXECUTED`): a profiled probe service, published in-process to a scratch directory, carried `profiles: [ops]`, its `tmpfs` and `service_healthy`; `config --services` without the profile listed postgres, migrator and api only; `up --dry-run -d` never named it; `run --dry-run --rm` started postgres and waited for it healthy. `aspire deploy` itself was not run, to leave the developer's stack alone: it runs `up` on the same file. **It was in build step 4**, on a throwaway stack, and started neither |
 | G5-7 | After `pg_restore --no-privileges` and the Migrator's run, the schema dump, grants included, equals the source's | **Raised** (R2-DBS, R2-TST, `EXECUTED`), with the real Migrator and a fixed `--restrict-key` |
 | G5-8 | The Compose publisher writes a `tmpfs` for a service, and it holds under `docker compose run`, which has no `--tmpfs` flag | **Raised** on a throwaway AppHost (R2-TST, `EXECUTED`): `/work`, 64 MB, mode `700` |
 | G5-9 | A session cookie younger than the stamp interval is accepted without reading the user, and APIs with no `KeyPath` share one key directory | `INFERRED` (TST-7), and **left so**: the drill's setting avoids both (build step 3), with a key directory for each API and a stamp check on every request, so nothing rests on it |

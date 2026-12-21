@@ -78,12 +78,13 @@ its gate is decided (2026-11-15): STOP.** See
 [`slice-04-assessment.md`](specs/001-portfolio-platform/slice-04-assessment.md). Anything
 further, a fifth slice or the first real balance, needs its own commission.
 
-**Slice 05 is commissioned (2026-11-16) and reviewed, not built:** backup and restore, over
-invented balances. One command writes an encrypted file holding the database and the key ring.
+**Slice 05 is commissioned (2026-11-16) and built (2026-12-21); its assessment and gate are still
+to come.** It is backup and restore, over invented balances. One command writes an encrypted file holding the database and the key ring.
 Another restores it into an empty stack, and the deploy's Migrator then puts the logins and
 their grants back. A test in CI is the restore drill. The commission,
 [`slice-05.md`](specs/001-portfolio-platform/slice-05.md), was reviewed twice and
-rewritten to Kyle's ten rulings on 2026-12-20.
+rewritten to Kyle's ten rulings on 2026-12-20. How to use it is under
+[Backup and restore](#backup-and-restore).
 
 ## Running it
 
@@ -146,6 +147,7 @@ it. [`deploy/.env.example`](deploy/.env.example) lists the keys.
   `portfolio-dev-keys`.
 - **`docker compose … down -v` destroys both volumes.** You lose the data, the key ring and
   the owner. Every session ends, and enrolment opens again, for a code not used before.
+  [Back up](#backup-and-restore) first.
 - **The compose project's name** comes from `aspire deploy`: `aspire-compose-` and a hash of
   the AppHost's path. Move the repository and the next deploy is a new project, with new
   volumes and an empty database. A `docker compose -p <name>` run by hand uses the name you
@@ -182,7 +184,7 @@ uses:
 
 | Login | Used by | Its password, in `aspire-output/.env.<Environment>` |
 |---|---|---|
-| `postgres` | the Migrator only. It owns every table, view and function | `POSTGRES_PASSWORD` |
+| `postgres` | the Migrator, and the backup and restore commands. It owns every table, view and function | `POSTGRES_PASSWORD` |
 | `portfolio_api` | the API and the two host commands. It owns nothing, and holds the grants `DatabaseLogins.cs` lists | `API_DB_PASSWORD` |
 | `portfolio_reporting` | the report runner. It reads the `reporting` views and nothing else | `REPORTING_DB_PASSWORD` |
 
@@ -200,9 +202,8 @@ uses:
   docker compose -p <project> -f aspire-output/docker-compose.yaml --env-file aspire-output/.env.<Environment> up -d --force-recreate migrator api
   ```
 
-- **A backup must bring the logins back before the data.** A database dump carries no
-  logins. There is no backup command yet; when one is written, its restore runs the
-  Migrator first.
+- **A backup carries no logins.** After a [restore](#backup-and-restore), the Migrator makes them
+  again, on top of the restored data.
 - **One report can still crash-restart PostgreSQL** by exhausting its memory. This is
   accepted for one local user. Committed data survives, and the API recovers on its next
   request.
@@ -211,6 +212,104 @@ uses:
 (about 100 MB per container), and are lost when the container is recreated. The request lines
 that would carry a URL's query string are switched off in code, so a secret pasted into a URL
 is not written down.
+
+## Backup and restore
+
+One command writes one encrypted file, holding the database and the key ring. Restoring it
+takes two: `restore`, then the start. The commands are services of the deployed stack that
+neither `up` nor `aspire deploy` ever starts. A stack deployed before slice 05 needs one
+`aspire deploy` to gain them.
+
+**The backup file is a credential.** Once decrypted it holds the keys that sign sessions, so
+whoever opens it can sign in as the owner. A stolen file can be attacked offline for ever, and
+only the passphrase protects it.
+
+- Use **six or more words picked at random** (diceware), not a phrase you made up.
+- Keep them in a password manager, away from the file. **Lose the passphrase and the backup is
+  lost.**
+- Keep the files **outside the repository**, in a directory of their own, and copy them off this
+  machine: a backup on the same disk goes with the disk.
+
+### Back up
+
+With the stack running. `<dir>` is the full path of an existing directory:
+
+```sh
+docker compose -p <project> -f aspire-output/docker-compose.yaml --env-file aspire-output/.env.<Environment> run --rm -e BACKUP_OWNER="$(id -u):$(id -g)" -v "<dir>:/backups" backup
+```
+
+It asks for the passphrase twice, and ends with `backup: wrote <file>`. No file is left if it
+fails.
+
+- **PowerShell:** leave out `-e BACKUP_OWNER=…`. On Docker Desktop, the permissions of the
+  folder are what protect the file.
+- **Git Bash:** run `export MSYS_NO_PATHCONV=1` first. Otherwise it rewrites `/backups`, and the
+  command refuses, saying `/backups is not a mount`.
+- **Without a terminal:** put the passphrase on one line of a plain-text file and add
+  `-v "<passphrase file>:/run/passphrase:ro"`. Both commands take it. Windows line endings are
+  accepted.
+- The four warnings that a config's `mode is not supported` are harmless.
+
+**When:**
+
+- before a deploy that applies a migration, but **never during a deploy**: each can block the
+  other, and the backup then fails;
+- before `down -v`. It is the one routine command that destroys data.
+
+### Restore, on the same machine
+
+`<file>` is a name in `<dir>`, not a path. A restore refuses a stack that already holds data.
+**Back up first if there is anything to keep**, then:
+
+```sh
+docker compose -p <project> -f aspire-output/docker-compose.yaml --env-file aspire-output/.env.<Environment> down -v
+docker compose -p <project> -f aspire-output/docker-compose.yaml --env-file aspire-output/.env.<Environment> run --rm -v "<dir>:/backups" restore <file>
+docker compose -p <project> -f aspire-output/docker-compose.yaml --env-file aspire-output/.env.<Environment> up -d
+```
+
+### Restore, on a new machine
+
+The repository and the backup are enough. You do not need the old passwords or a setup code.
+
+1. Write the deployment's files and build the images, **starting nothing**. A full deploy would
+   make an empty database, which the restore refuses:
+
+   ```sh
+   aspire do prepare-compose -o aspire-output
+   ```
+
+2. Find `<project>`: `aspire-compose-` and the first eight characters, in lower case, of the
+   newest folder in `~/.aspire/deployments/`.
+3. Restore, then deploy. Here it is `aspire deploy` and not `up -d`, because only the deploy gives
+   the images the names the `.env` file uses:
+
+   ```sh
+   docker compose -p <project> -f aspire-output/docker-compose.yaml --env-file aspire-output/.env.<Environment> run --rm -v "<dir>:/backups" restore <file>
+   aspire deploy -o aspire-output
+   ```
+
+### After a restore
+
+The Migrator puts back the logins and their grants, with this machine's passwords, and applies
+any migration newer than the backup. Sessions and passkeys are as they were **when the backup was
+taken**, so:
+
+- run [`revoke-sessions`](#running-it) if you signed out or revoked sessions since;
+- run `reset-owner` if you lost a passkey since, because it works again.
+
+### If a restore fails
+
+**Do not start the stack.** That would create a new, empty application. The message names the
+step and the reason. Then:
+
+- run the restore again with a good file or the right passphrase. Nothing needs removing;
+- if it says key files are there, or that the database exists, run `down -v` first, provided
+  nothing in that stack is worth keeping;
+- if the **Migrator** refuses a migration it does not know, the backup is from newer code: check
+  out the matching commit, and deploy;
+- if it says the work directory is too small, raise `WorkSize` in
+  [`src/AppHost/BackupSettings.cs`](src/AppHost/BackupSettings.cs) and deploy. It is 64 MB of
+  memory, and must be at least twice the backup file.
 
 ## Before you commit anything
 
