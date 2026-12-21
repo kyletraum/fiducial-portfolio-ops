@@ -1,13 +1,18 @@
 # Slice 05 — the assessment
 
-**Status: AWAITING KYLE'S SECTIONS 5 AND 6.** Written 2026-12-21 against `main` at `faf936d`
-(PR #144 merged). Until Kyle decides, the gate's default holds: **STOP.**
+**Status: DECIDED, 2026-12-21 (Kyle): STOP.** Written 2026-12-21 against `main` at `faf936d`
+(PR #144 merged); Kyle's sections 5 and 6 recorded the same day. **All eight** candidate
+techniques are ticked (§5), against a limb that needs three. The limb permits overriding the
+default; it does not require it, and Kyle chose the default. The three overlaps were left
+unannotated; with every box ticked, they are recorded as judged new. No technique of Kyle's own
+was added. A sixth slice, or the first real balance, needs its own commission, written and dated
+in this repository.
 
 **Who wrote which part.** Sections 1–4 and 7 are facts, assembled by the agent session that
 did the build. Each can be checked against a commit, a test run or `LOG.md`, and none carries
 a recommendation. Sections 5 and 6 are **Kyle's**: the gate asks what this taught *Kyle*, which
-no one else can answer. The agent lays out candidates and evidence there and decides nothing;
-every box is unticked.
+no one else can answer. The agent laid out candidates and evidence there, with every
+box unticked, and decided nothing.
 
 **The commits** (`main`, squash-merged):
 
@@ -180,32 +185,32 @@ Tick the ones that are genuinely yours; strike the rest. **Fewer than three mean
 
 **The three the commission named:**
 
-- [ ] **Authenticated encryption, checked before anything is used.** gpg writes the plaintext
+- [X] **Authenticated encryption, checked before anything is used.** gpg writes the plaintext
       before it finds a file was altered, and exits 0 on a file never encrypted. So the output is
       held in memory until gpg has said, by name, that it decrypted and authenticated it.
       `6f3c5ce`.
-- [ ] **What a logical dump does not carry.** The cluster's roles, the database's own settings and
+- [X] **What a logical dump does not carry.** The cluster's roles, the database's own settings and
       privileges, and the key ring. Each needs a named owner, or a restore loses it silently.
       `07045f8`, `c623ed9`.
-- [ ] **One exported snapshot shared by the dump and its manifest.** A backup taken while the API
+- [X] **One exported snapshot shared by the dump and its manifest.** A backup taken while the API
       writes can then be checked exactly when it is restored.
       `07045f8`.
 
 **Others the build demonstrates:**
 
-- [ ] **Build under another name, and rename last.** The restore works in a second database and
+- [X] **Build under another name, and rename last.** The restore works in a second database and
       gives it the real name only when every check has passed, so no failure can be served.
       `07045f8`.
-- [ ] **A guard's test that carries its own broken copy.** The drill edits a copy of the script and
+- [X] **A guard's test that carries its own broken copy.** The drill edits a copy of the script and
       asserts the failure, on every run, so the evidence cannot go stale.
       `07045f8`, `6f3c5ce`.
-- [ ] **One-shot operations as services of the deployed stack.** A profile keeps them from
+- [X] **One-shot operations as services of the deployed stack.** A profile keeps them from
       starting; they get a `tmpfs`, no declared host path, and scripts published whole.
       `c623ed9`.
-- [ ] **A restore turns security state back too.** It revives a revoked session and a removed
+- [X] **A restore turns security state back too.** It revives a revoked session and a removed
       passkey, and would reopen a spent setup code. Each is either refused or in the runbook.
       `07045f8`, `c623ed9`.
-- [ ] **Running a deploy twice.** A clean environment hides what the first run leaves behind.
+- [X] **Running a deploy twice.** A clean environment hides what the first run leaves behind.
       `faf936d`.
 
 *Overlaps to judge:*
@@ -228,7 +233,7 @@ Kyle's own, if different: ________________________________________________
 `slice-05.md`: *"Explicitly NOT reasons to continue: that the slice works, and that the next
 slice is obvious."*
 
-- [ ] **STOP.** The default.
+- [X] **STOP.** The default.
 - [ ] **A sixth slice**, which requires **its own commission, written and dated in this
       repository**. If chosen: which technique is it for?
       ________________________________________________
