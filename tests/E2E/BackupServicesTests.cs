@@ -19,19 +19,23 @@ public sealed class PublishedComposeFile : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
+        await PublishAsync(Directory);
+        Text = await File.ReadAllTextAsync(ComposePath);
+        var yaml = new YamlStream();
+        yaml.Load(new StringReader(Text));
+        Root = (YamlMappingNode)yaml.Documents[0].RootNode;
+    }
+
+    public static async Task PublishAsync(string directory)
+    {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AppHost>(
-            ["--operation", "publish", "--step", "publish", "--output-path", Directory], timeout.Token);
+            ["--operation", "publish", "--step", "publish", "--output-path", directory], timeout.Token);
         // Set, so nothing generated here can be written to the developer's user secrets (AppFixture).
         foreach (var parameter in new[] { "postgres-password", "api-db-password", "reporting-db-password", "setup-code" })
             builder.Configuration[$"Parameters:{parameter}"] = Guid.NewGuid().ToString("N");
         await using var app = await builder.BuildAsync(timeout.Token);
         await app.RunAsync(timeout.Token);
-
-        Text = await File.ReadAllTextAsync(ComposePath, timeout.Token);
-        var yaml = new YamlStream();
-        yaml.Load(new StringReader(Text));
-        Root = (YamlMappingNode)yaml.Documents[0].RootNode;
     }
 
     public ValueTask DisposeAsync()
@@ -103,6 +107,42 @@ public class BackupServicesTests(PublishedComposeFile published) : IClassFixture
             }
         }
         Assert.DoesNotContain("BINDMOUNT", published.Text);
+    }
+
+    /// <summary>
+    /// Every deploy but the first publishes over the last one's files, and the publisher copies the
+    /// scripts without overwriting (EXECUTED 2026-12-21, by hand on a throwaway stack: the second
+    /// `aspire deploy` failed). The scripts must also be the new ones, and a neighbour's file kept.
+    /// </summary>
+    [Fact]
+    public async Task A_second_publish_into_the_same_folder_replaces_the_scripts()
+    {
+        var folder = Directory.CreateTempSubdirectory("s5-republish-");
+        try
+        {
+            foreach (var name in Commands)
+            {
+                Directory.CreateDirectory(Path.Combine(folder.FullName, name));
+                foreach (var script in BackupSettings.Scripts)
+                    await File.WriteAllTextAsync(Path.Combine(folder.FullName, name, script), "an earlier deploy's", Ct);
+                await File.WriteAllTextAsync(Path.Combine(folder.FullName, name, "not-ours.txt"), "kept", Ct);
+            }
+
+            await PublishedComposeFile.PublishAsync(folder.FullName);
+
+            foreach (var name in Commands)
+            {
+                foreach (var script in BackupSettings.Scripts)
+                    Assert.Equal(
+                        await File.ReadAllTextAsync(Path.Combine(RepositoryRoot(), "deploy", "backup", script), Ct),
+                        await File.ReadAllTextAsync(Path.Combine(folder.FullName, name, script), Ct));
+                Assert.Equal("kept", await File.ReadAllTextAsync(Path.Combine(folder.FullName, name, "not-ours.txt"), Ct));
+            }
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
     }
 
     static string RepositoryRoot()

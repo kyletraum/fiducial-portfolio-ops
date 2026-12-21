@@ -127,4 +127,4 @@ fi
 #    failure above can be served by the next `up -d` (S5-9, R2-DBS-1).
 step "8 rename"
 q -d postgres -v from="$working" -v to="$BACKUP_DATABASE" <<<'ALTER DATABASE :"from" RENAME TO :"to"'
-echo "$script_name: restored $file into $BACKUP_DATABASE. Now run the deploy's 'up -d': its Migrator puts back the logins and their grants."
+echo "$script_name: restored $file into $BACKUP_DATABASE. Now start the stack: 'up -d', or the deploy itself on a new machine. Its Migrator puts back the logins and their grants."
