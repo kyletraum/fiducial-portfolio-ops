@@ -133,6 +133,12 @@ later; they are simply not the number the gate reads.
 | **Total at the gate** | | **0** | **7.2** | Agent h as logged, the agent's own estimates; the assessment (section 2) compares them with the estimate of 8.5-9.5 |
 <!-- Slice 05 rows above. Total at its gate, 2026-12-21. -->
 
+### After slice 05
+
+| Date | Step | Kyle h | Agent h | What actually happened |
+|---|---|---|---|---|
+| 2026-12-21 | maint · Aspire SDK | — | 0.2 | Aspire.AppHost.Sdk 13.6.4 -> 13.6.5, by hand since Dependabot cannot bump it: GHSA-4g86-54fm-h9h8 (critical, the dashboard) and GHSA-f7vh-h5g3-7jrh (high, the AppHost) gone from the build. 13.6.5 does not carry aspire #20542; 17.0.0 does. E2E 39 + 2 skipped, Unit 129 + 1 skipped, Architecture 65, Contract 1. Agent hours estimated |
+
 <!--
 UNITS NOTE -- RAISED 2026-09-18, RULED 2026-09-20. The 200-hour abandon
 threshold assumes Kyle-evenings. Agent rows are wall-clock of an agent session
