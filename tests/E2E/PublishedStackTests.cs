@@ -12,8 +12,13 @@ namespace Portfolio.E2E;
 ///     PORTFOLIO_PUBLISHED_URL=http://localhost:8080
 ///     PORTFOLIO_SETUP_CODE=&lt;SETUP_CODE from aspire-output/.env.&lt;Environment&gt;&gt;
 ///     PORTFOLIO_STATE_OUT=&lt;optional: a file to save the signed-in browser state to&gt;
+///     PORTFOLIO_PASSKEY_OUT=&lt;optional: a file to save the invented owner's software passkey to&gt;
 ///
 /// It enrols the owner, so the stack must have none: on a re-run, `reset-owner` and a fresh code.
+///
+/// The second test is slice-05.md's, for the same stack after a restore: PORTFOLIO_PUBLISHED_URL, with
+/// PORTFOLIO_STATE_IN and PORTFOLIO_PASSKEY_IN naming the two files the first one saved. Both files are
+/// credentials to that stack: keep them out of the repository, and delete them after.
 /// </summary>
 public class PublishedStackTests : IAsyncLifetime
 {
@@ -123,7 +128,39 @@ public class PublishedStackTests : IAsyncLifetime
 
         if (Environment.GetEnvironmentVariable("PORTFOLIO_STATE_OUT") is { Length: > 0 } stateOut)
             await File.WriteAllTextAsync(stateOut, await context.StorageStateAsync(), TestContext.Current.CancellationToken);
-        _ = authenticator; // held for the context's lifetime: it is the passkey
+        if (Environment.GetEnvironmentVariable("PORTFOLIO_PASSKEY_OUT") is { Length: > 0 } passkeyOut)
+            await File.WriteAllTextAsync(passkeyOut, (await authenticator.CredentialAsync()).GetRawText(), TestContext.Current.CancellationToken);
+        await context.CloseAsync();
+    }
+
+    /// <summary>
+    /// slice-05.md, "Published, by hand": on the restored stack, the session saved before the backup is
+    /// still signed in (S5-5), the page shows the restored balance, and the passkey still signs in.
+    /// </summary>
+    [Fact]
+    public async Task The_restored_stack_keeps_the_session_the_balance_and_the_passkey()
+    {
+        var url = Environment.GetEnvironmentVariable("PORTFOLIO_PUBLISHED_URL");
+        var stateIn = Environment.GetEnvironmentVariable("PORTFOLIO_STATE_IN");
+        var passkeyIn = Environment.GetEnvironmentVariable("PORTFOLIO_PASSKEY_IN");
+        if (url is null || stateIn is null || passkeyIn is null)
+            Assert.Skip("Run by hand against a restored stack: set PORTFOLIO_PUBLISHED_URL, PORTFOLIO_STATE_IN and PORTFOLIO_PASSKEY_IN.");
+
+        var context = await browser.NewContextAsync(new() { BaseURL = url, StorageStatePath = stateIn });
+        var page = await context.NewPageAsync();
+        var authenticator = await VirtualAuthenticator.AttachAsync(context, page);
+        using var saved = JsonDocument.Parse(await File.ReadAllTextAsync(passkeyIn, TestContext.Current.CancellationToken));
+        await authenticator.AddAsync(saved.RootElement, saved.RootElement.GetProperty("signCount").GetInt32());
+
+        await page.GotoAsync("/");
+        await Expect(page.GetByText("Signed in as owner")).ToBeVisibleAsync();
+        await Expect(page.Locator("figure.chart")).ToHaveCountAsync(1);
+        await Expect(page.GetByRole(AriaRole.Cell, new() { Name = "1,234.56 USD" })).ToBeVisibleAsync();
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "Sign out" }).ClickAsync();
+        await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Sign in", Level = 1 })).ToBeVisibleAsync();
+        await page.GetByRole(AriaRole.Button, new() { Name = "Sign in with a passkey" }).ClickAsync();
+        await Expect(page.GetByText("Signed in as owner")).ToBeVisibleAsync();
         await context.CloseAsync();
     }
 }

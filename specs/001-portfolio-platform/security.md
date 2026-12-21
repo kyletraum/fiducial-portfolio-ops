@@ -20,6 +20,8 @@
 >
 > - **Corrected by slice 04, 2026-11-06.** "Database", its first three bullets: the two logins as built, and the `PUBLIC` defaults of `:109` above revoked by name (`slice-04.md`). The remedy `:112` gives above is not enough either: `CommandTimeout` re-arms on every read (`SRC-2`, `EXECUTED`), so slice 04 step 3 bounds a run by one wall-clock deadline and a cancel. Step 3 built it, and the timeout and row-cap bullet is rewritten to what holds.
 >
+> - **Corrected by slice 05, 2026-12-21.** "Database", its last bullet: backups. "Verification": three rows for them.
+>
 > Anything *not* listed above is **unreviewed, not verified**. Where a claim
 > about an external system carries a strength marker (`EXECUTED`,
 > `SOURCE@<ref>`, `DOCS@<date>`, `INFERRED` — see `../review/process.md`), that
@@ -174,6 +176,14 @@ laptop is the primary self-hosted threat, this is the control that matters most.
 - TLS for connections in transit; required in cloud, available locally.
 - Volume encryption is the host's responsibility and the operations
   documentation says so plainly rather than implying the application provides it.
+- *(slice 05)* **A backup is a credential.** It holds the database and the key ring, which
+  together can mint the owner's session. It is one file, encrypted by gpg (AES-256, with
+  integrity protection) under a passphrase the operator holds, at least six words, never
+  written to `.env`, a log, an argument or the environment. The plaintext is staged only in
+  a `tmpfs`. A restore reads nothing until gpg has said the file is authentic, refuses a
+  stack that holds data, and gives the database its real name last, so a failed restore
+  cannot be served. The two commands connect as `postgres`, as the Migrator does. Nothing
+  records that a restore happened until the wider audit (`D17`) is built.
 
 ---
 
@@ -409,3 +419,6 @@ Each of these is a test, not a review checklist item:
 | Webhook signature is verified | integration test with an invalid signature |
 | MCP allow-list holds | stub server advertising a write tool; assert it is never called |
 | No personal data in the repository | CI pattern scan (FR-13.6) |
+| A backup restores whole *(slice 05)* | the drill, through the committed scripts (`BackupDrillTests`, `BackupServicesTests`) |
+| A damaged, unencrypted or wrongly keyed backup restores nothing *(slice 05)* | one case for each in the drill, the target unchanged after |
+| The passphrase leaks nowhere *(slice 05)* | a canary searched for in logs, arguments, environments and the files written |
