@@ -13,7 +13,7 @@ namespace Portfolio.Integration;
 /// ring and no compose service. Each test names the row of the mutation table it shows. Rows for
 /// steps 1 (decryption) and 7 (the key ring) come with build steps 2 and 3.
 /// </summary>
-public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
+public partial class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
 {
     static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -106,7 +106,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
         var restore = await target.RestoreAsync(drill.BackupFile);
 
         Assert.True(restore.ExitCode == 0, BackupDrill.Output(restore));
-        Assert.Equal(["1 unpack", "2 manifest", "3 target", "4 create", "5 pg_restore", "6 check", "8 rename"],
+        Assert.Equal(["1 decrypt", "2 manifest", "3 target", "4 create", "5 pg_restore", "6 check", "8 rename"],
             Lines(restore.Stdout).Where(l => l.StartsWith("restore: step ")).Select(l => l["restore: step ".Length..]));
 
         // The concurrent write (R2-TST-9): committed after the snapshot, so in neither the dump nor
@@ -194,10 +194,11 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     {
         var target = await drill.RefusalTargetAsync();
         await AssertPristineAsync(target);
+        var before = await BackupDrill.DockerDiffAsync(drill.Tool);
 
         var run = await target.RestoreAsync(args);
 
-        await AssertRefusedAsync(target, run, "start", message);
+        await AssertRefusedAsync(target, run, "start", message, before);
     }
 
     [Fact]
@@ -205,11 +206,12 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     {
         var target = await drill.RefusalTargetAsync();
         await AssertPristineAsync(target);
-        await drill.ShOk("echo 'not a backup' > /backups/not-a-backup.tar");
+        await drill.ShOk("echo 'not a backup' > /backups/not-a-backup.tar.gpg");
+        var before = await BackupDrill.DockerDiffAsync(drill.Tool);
 
-        var run = await target.RestoreAsync("not-a-backup.tar");
+        var run = await target.RestoreAsync("not-a-backup.tar.gpg");
 
-        await AssertRefusedAsync(target, run, "1 unpack", "not-a-backup.tar is not a backup archive");
+        await AssertRefusedAsync(target, run, "1 decrypt", "the file is not encrypted", before);
     }
 
     public static TheoryData<string, string, string> ManifestForgeries => new()
@@ -227,18 +229,20 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     {
         var target = await drill.RefusalTargetAsync();
         await AssertPristineAsync(target);
-        var file = await drill.ForgeAsync($"{name}.tar", change);
+        var file = await drill.ForgeAsync($"{name}.tar.gpg", change);
+        var before = await BackupDrill.DockerDiffAsync(drill.Tool);
 
         var run = await target.RestoreAsync(file);
 
-        await AssertRefusedAsync(target, run, "2 manifest", message);
+        await AssertRefusedAsync(target, run, "2 manifest", message, before);
     }
 
     /// <summary>
-    /// TST-5's oracle, as far as step 1 reaches: refused at the named step, for the named reason, with
-    /// no later step begun, and nothing changed on the target or left in the work directory.
+    /// TST-5's oracle: refused at the named step, for the named reason, with no later step begun, the
+    /// target unchanged, nothing left in the work directory, and nothing elsewhere in the container:
+    /// its `docker diff` as it was before the run (gpg's home and agent among what that would show).
     /// </summary>
-    async Task AssertRefusedAsync(BackupDrill.Target target, DotNet.Testcontainers.Containers.ExecResult run, string step, string message)
+    async Task AssertRefusedAsync(BackupDrill.Target target, DotNet.Testcontainers.Containers.ExecResult run, string step, string message, List<string> before)
     {
         Assert.True(run.ExitCode == 2, BackupDrill.Output(run));
         Assert.Contains($"REFUSED at step {step}: ", run.Stderr);
@@ -246,6 +250,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
         var later = Lines(run.Stdout).Where(l => l.StartsWith("restore: step ")).Select(l => l["restore: step ".Length..]).ToList();
         Assert.True(later.Count == 0 || later[^1] == step, $"steps begun: {string.Join(", ", later)}");
         await AssertPristineAsync(target);
+        Assert.Equal(before, await BackupDrill.DockerDiffAsync(drill.Tool));
     }
 
     async Task AssertPristineAsync(BackupDrill.Target target)
@@ -301,7 +306,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     {
         var target = await drill.StartTargetAsync();
         await using var _ = target.Container;
-        var file = await drill.ForgeAsync("short-dump.tar", "truncate -s -1 db.dump");
+        var file = await drill.ForgeAsync("short-dump.tar.gpg", "truncate -s -1 db.dump");
 
         var failed = await target.RestoreAsync(file);
 
@@ -340,7 +345,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     public async Task A_restore_that_differs_from_its_manifest_is_named_at_step_6_and_not_served(string name, string change, string table)
     {
         var target = await drill.CheckTargetAsync();
-        var file = await drill.ForgeAsync($"{name}.tar", change);
+        var file = await drill.ForgeAsync($"{name}.tar.gpg", change);
 
         var run = await target.RestoreAsync(file);
 
@@ -360,7 +365,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     {
         var target = await drill.StartTargetAsync();
         await using var _ = target.Container;
-        var file = await drill.ForgeAsync("rejected.tar", @"sed -E -i 's/^(table public\.account) [0-9]+ /\1 999 /' manifest");
+        var file = await drill.ForgeAsync("rejected.tar.gpg", @"sed -E -i 's/^(table public\.account) [0-9]+ /\1 999 /' manifest");
         var failed = await target.RestoreAsync(file);
         Assert.True(failed.ExitCode == 1, BackupDrill.Output(failed));
 
@@ -449,14 +454,13 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
         Assert.True(migrator.ExitCode == 0, migrator.Output);
         Assert.Contains("Applying 1 migration(s)", migrator.Output);
         Assert.Contains("Session time zone: UTC.", migrator.Output);
-        Assert.Contains($"latest_migration {previous}", Lines(await drill.ShOk($"tar -xOf /backups/{file} manifest")));
+        Assert.Contains($"latest_migration {previous}", Lines(await drill.ManifestOfAsync(file)));
     }
 
     /// <summary>"Two backups there, the older one named": the named one is restored, not the newest.</summary>
     [Fact]
     public async Task The_named_backup_is_restored_when_a_newer_one_is_there()
     {
-        await Task.Delay(1100, Ct); // names are stamped to the second, and backup refuses one that exists
         var newer = await drill.BackupAsync();
         Assert.NotEqual(drill.BackupFile, newer);
         var target = await drill.StartTargetAsync();
@@ -467,7 +471,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
         Assert.True(run.ExitCode == 0, BackupDrill.Output(run));
         // The newer backup's dump holds the older backup's shim row; the older one's does not.
         Assert.Contains("written during the dump", await drill.ShOk($"""
-            d=$(mktemp -d /work/newer.XXXXXX); tar -xf /backups/{newer} -C "$d" db.dump
+            d=$(mktemp -d /work/newer.XXXXXX); {BackupDrill.Unpack(newer)}
             pg_restore -f - --data-only --table=institution "$d/db.dump"; rm -rf "$d"
             """));
         Assert.Equal(["0"], await BackupDrill.QueryAsync(target.ConnectionString(), "SELECT count(*) FROM institution WHERE name = 'written during the dump'"));
@@ -495,7 +499,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     {
         await drill.ShOk($"""
             psql -X -q -v ON_ERROR_STOP=1 -h source -d postgres -c "CREATE DATABASE icu_source TEMPLATE template0 LOCALE_PROVIDER icu ICU_LOCALE 'en-US' LOCALE 'en_US.utf8'"
-            d=$(mktemp -d /work/icu.XXXXXX); tar -xf /backups/{drill.BackupFile} -C "$d"
+            d=$(mktemp -d /work/icu.XXXXXX); {BackupDrill.Unpack(drill.BackupFile)}
             pg_restore -h source -d icu_source --single-transaction --exit-on-error "$d/db.dump"; rm -rf "$d"
             """);
         return await drill.BackupAsync("icu_source");
@@ -533,7 +537,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     public async Task Seen_failing_without_one_transaction_a_short_dump_leaves_objects()
     {
         var scripts = await drill.MutantAsync("restore.sh", "s/ --single-transaction//");
-        var file = await drill.ForgeAsync("short-dump-mutant.tar", "truncate -s -1 db.dump");
+        var file = await drill.ForgeAsync("short-dump-mutant.tar.gpg", "truncate -s -1 db.dump");
         var target = await drill.CheckTargetAsync();
 
         var run = await target.RestoreWithAsync(scripts, file);
@@ -569,7 +573,7 @@ public class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
     public async Task Seen_failing_a_restore_into_the_real_name_serves_rejected_rows()
     {
         var scripts = await drill.MutantAsync("restore.sh", """s/^working="\${BACKUP_DATABASE}_restoring"$/working="$BACKUP_DATABASE"/""");
-        var file = await drill.ForgeAsync("rejected-mutant.tar", @"sed -E -i 's/^(table public\.account) [0-9]+ /\1 999 /' manifest");
+        var file = await drill.ForgeAsync("rejected-mutant.tar.gpg", @"sed -E -i 's/^(table public\.account) [0-9]+ /\1 999 /' manifest");
         var target = await drill.StartTargetAsync();
         await using var _ = target.Container;
         var failed = await target.RestoreWithAsync(scripts, file);

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
@@ -38,8 +40,26 @@ public sealed class BackupDrill : IAsyncLifetime
     IVolume backups = null!;
     IContainer tool = null!;
 
-    /// <summary>The superuser's password, on every server here. Fresh per fixture.</summary>
+    /// <summary>The superuser's password, on every server here. Fresh per fixture, and a canary (TST-9).</summary>
     public string Superuser { get; } = PostgresFixture.NewPassword();
+
+    /// <summary>The source's two logins' passwords, given to its Migrator. Canaries too.</summary>
+    public string ApiPassword { get; } = PostgresFixture.NewPassword();
+    public string ReportingPassword { get; } = PostgresFixture.NewPassword();
+
+    /// <summary>
+    /// The canary passphrase: six words, the floor, and one of them unique to this fixture so a hit
+    /// anywhere is this run's. Mounted at /run/passphrase as compose mounts it, and kept at
+    /// /drill/passphrase for the test's own helpers, which a test that changes the first must not break.
+    /// </summary>
+    public string Passphrase { get; }
+
+    public BackupDrill() => Passphrase = $"canary{id} alpha bravo charlie delta echo";
+
+    /// <summary>Everything every script run printed, for the canary to search.</summary>
+    public ConcurrentQueue<string> Outputs { get; } = new();
+
+    public IContainer Tool => tool;
 
     public PostgreSqlContainer Source { get; private set; } = null!;
 
@@ -60,11 +80,30 @@ public sealed class BackupDrill : IAsyncLifetime
 
         Source = Server("source");
         owned.Add(Source);
-        tool = new ContainerBuilder(PostgresFixture.Image)
-            .WithName($"s5-drill-{id}-tool")
+        var started = Source.StartAsync(Ct);
+        tool = await ToolAsync("tool", tmpfs: "");
+        await started;
+
+        var migrated = await MigratorProcessTests.RunAsync(ConnectionString(Source), ApiPassword, ReportingPassword);
+        Outputs.Enqueue(migrated.Output);
+        Assert.True(migrated.ExitCode == 0, migrated.Output);
+        await ExecuteAsync(ConnectionString(Source), Seed);
+
+        BackupFile = await BackupAsync();
+        Manifest = await ManifestOfAsync(BackupFile);
+    }
+
+    /// <summary>
+    /// A container to run the scripts in, on the app's image, with the backups volume, the scripts at
+    /// /ops, the shims first on PATH and the passphrase mounted. <paramref name="tmpfs"/>: null for none
+    /// at /work, "" for the default size, or tmpfs options such as "size=64k".
+    /// </summary>
+    public async Task<IContainer> ToolAsync(string name, string? tmpfs)
+    {
+        var builder = new ContainerBuilder(PostgresFixture.Image)
+            .WithName($"s5-drill-{id}-{name}")
             .WithNetwork(network)
             .WithEntrypoint("sleep", "infinity")
-            .WithTmpfsMount("/work")
             .WithVolumeMount(backups, "/backups")
             .WithEnvironment("PGUSER", "postgres")
             .WithEnvironment("PGPASSWORD", Superuser)
@@ -72,24 +111,36 @@ public sealed class BackupDrill : IAsyncLifetime
             .WithEnvironment("BACKUP_ENVIRONMENT", Environment)
             .WithEnvironment("BACKUP_OWNER_TABLE", OwnerTable)
             .WithEnvironment("BACKUP_VERSION_QUERY", VersionQuery)
-            // The test-only pg_dump shim first (R2-TST-9); the image's own directories after it.
-            .WithEnvironment("PATH", "/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/18/bin")
-            .Build();
-        owned.Add(tool);
-        await Task.WhenAll(Source.StartAsync(Ct), tool.StartAsync(Ct));
+            // The test-only shims first (R2-TST-9, TST-9); the image's own directories after them.
+            .WithEnvironment("PATH", "/shim:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/postgresql/18/bin");
+        if (tmpfs is not null)
+            builder = builder.WithCreateParameterModifier(p => p.HostConfig.Tmpfs = new Dictionary<string, string> { ["/work"] = tmpfs });
+        var container = builder.Build();
+        owned.Add(container);
+        await container.StartAsync(Ct);
 
         foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "backup")))
-            await tool.CopyAsync(await File.ReadAllBytesAsync(file, Ct), $"/ops/{Path.GetFileName(file)}", ct: Ct);
-        await tool.CopyAsync(Encoding.ASCII.GetBytes(Lf(PgDumpShim)), "/shim/pg_dump",
-            fileMode: UnixFileModes.UserRead | UnixFileModes.UserWrite | UnixFileModes.UserExecute, ct: Ct);
-
-        var migrated = await MigratorProcessTests.RunAsync(ConnectionString(Source), PostgresFixture.NewPassword(), PostgresFixture.NewPassword());
-        Assert.True(migrated.ExitCode == 0, migrated.Output);
-        await ExecuteAsync(ConnectionString(Source), Seed);
-
-        BackupFile = await BackupAsync();
-        Manifest = await ShOk($"tar -xOf /backups/{BackupFile} manifest");
+            await container.CopyAsync(await File.ReadAllBytesAsync(file, Ct), $"/ops/{Path.GetFileName(file)}", ct: Ct);
+        const UnixFileModes Executable = UnixFileModes.UserRead | UnixFileModes.UserWrite | UnixFileModes.UserExecute;
+        await container.CopyAsync(Encoding.ASCII.GetBytes(Lf(PgDumpShim)), "/shim/pg_dump", fileMode: Executable, ct: Ct);
+        await container.CopyAsync(Encoding.ASCII.GetBytes(Lf(GpgShim)), "/shim/gpg", fileMode: Executable, ct: Ct);
+        var phrase = Encoding.ASCII.GetBytes(Passphrase);
+        await container.CopyAsync(phrase, "/run/passphrase", ct: Ct);
+        await container.CopyAsync(phrase, "/drill/passphrase", ct: Ct);
+        await ShOk(container, "mkdir -p /work /gpglog; touch /gpglog/calls");
+        return container;
     }
+
+    /// <summary>
+    /// TST-9: every gpg call's arguments and environment, recorded as it is made. Polling ps would be a
+    /// race. Kept outside /work, which the scripts empty.
+    /// </summary>
+    const string GpgShim = """
+        #!/bin/bash
+        # Each argument as itself, one to a line: %q would escape a phrase's spaces and hide it.
+        { echo gpg; printf '  arg %s\n' "$@"; env | sort | sed 's/^/  env /'; } >>/gpglog/calls
+        exec /usr/bin/gpg "$@"
+        """;
 
     /// <summary>
     /// The concurrent write, made certain (R2-TST-9): it commits one row after the snapshot is
@@ -196,19 +247,49 @@ public sealed class BackupDrill : IAsyncLifetime
     /// in /ops, or a path into a mutant copy.
     /// </summary>
     public Task<ExecResult> RunAsync(string host, string script, string[] args, params string[] environment) =>
-        tool.ExecAsync(["env", $"PGHOST={host}", .. environment, "bash", script.StartsWith('/') ? script : $"/ops/{script}", .. args], Ct);
+        RunOnAsync(tool, host, script, args, environment);
 
-    /// <summary>The backup script against the source, or another of its databases. Returns the file's name.</summary>
-    public async Task<string> BackupAsync(string database = PostgresFixture.Database, string script = "backup.sh")
+    public async Task<ExecResult> RunOnAsync(IContainer on, string host, string script, string[] args, params string[] environment)
     {
-        var run = await RunAsync("source", script, [], $"BACKUP_DATABASE={database}");
-        Assert.True(run.ExitCode == 0, Output(run));
-        var line = run.Stdout.Split('\n').Single(l => l.StartsWith("backup: wrote "));
-        return line["backup: wrote ".Length..].Trim();
+        var backup = script.EndsWith("backup.sh");
+        if (backup)
+            await PaceAsync();
+        var run = await on.ExecAsync(["env", $"PGHOST={host}", .. environment, "bash", script.StartsWith('/') ? script : $"/ops/{script}", .. args], Ct);
+        if (backup)
+            lastBackup = DateTime.UtcNow;
+        Outputs.Enqueue(Output(run));
+        return run;
     }
 
+    DateTime lastBackup;
+
+    /// <summary>
+    /// A backup's name is stamped to the second, and the script refuses a name that exists. Starting
+    /// each a second after the last one ended gives it a later stamp (EXECUTED: CI's runner made two
+    /// in one second, 2026-12-20).
+    /// </summary>
+    async Task PaceAsync()
+    {
+        var wait = lastBackup.AddSeconds(1.05) - DateTime.UtcNow;
+        if (wait > TimeSpan.Zero)
+            await Task.Delay(wait, Ct);
+    }
+
+    /// <summary>The backup script against the source, or another of its databases. Returns the file's name.</summary>
+    public async Task<string> BackupAsync(string database = PostgresFixture.Database, string script = "backup.sh", params string[] environment)
+    {
+        var run = await RunAsync("source", script, [], [$"BACKUP_DATABASE={database}", .. environment]);
+        Assert.True(run.ExitCode == 0, Output(run));
+        return WrittenFile(run);
+    }
+
+    public static string WrittenFile(ExecResult run) =>
+        run.Stdout.Split('\n').Single(l => l.StartsWith("backup: wrote "))["backup: wrote ".Length..].Trim();
+
     /// <summary>A shell command in the tool container, under the scripts' own strictness.</summary>
-    public Task<ExecResult> Sh(string command) => tool.ExecAsync(["bash", "-c", "set -euo pipefail; " + Lf(command)], Ct);
+    public Task<ExecResult> Sh(string command) => Sh(tool, command);
+
+    public Task<ExecResult> Sh(IContainer on, string command) => on.ExecAsync(["bash", "-c", "set -euo pipefail; " + Lf(command)], Ct);
 
     /// <summary>
     /// A raw string in this file has the checkout's line endings, CRLF on Windows with autocrlf, and
@@ -216,9 +297,11 @@ public sealed class BackupDrill : IAsyncLifetime
     /// </summary>
     static string Lf(string text) => text.Replace("\r\n", "\n");
 
-    public async Task<string> ShOk(string command)
+    public Task<string> ShOk(string command) => ShOk(tool, command);
+
+    public async Task<string> ShOk(IContainer on, string command)
     {
-        var run = await Sh(command);
+        var run = await Sh(on, command);
         Assert.True(run.ExitCode == 0, $"{command}{System.Environment.NewLine}{Output(run)}");
         return run.Stdout;
     }
@@ -236,10 +319,12 @@ public sealed class BackupDrill : IAsyncLifetime
     /// own directory, with one file changed by a sed program. Refuses a program that changes nothing,
     /// so a script edited later cannot turn a mutation row into a test of the unmutated script.
     /// </summary>
-    public async Task<string> MutantAsync(string file, string sedProgram)
+    public Task<string> MutantAsync(string file, string sedProgram) => MutantAsync(tool, file, sedProgram);
+
+    public async Task<string> MutantAsync(IContainer on, string file, string sedProgram)
     {
         var dir = $"/mutant{Interlocked.Increment(ref mutants)}";
-        await ShOk($"""
+        await ShOk(on, $"""
             cp -r /ops {dir}
             sed -i -e {Quote(sedProgram)} {dir}/{file}
             if cmp -s /ops/{file} {dir}/{file}; then echo "the mutation did not change {file}" >&2; exit 1; fi
@@ -249,18 +334,70 @@ public sealed class BackupDrill : IAsyncLifetime
 
     static string Quote(string text) => "'" + text.Replace("'", "'\\''") + "'";
 
+    /// <summary>The test's own gpg, on the test's own copy of the passphrase, with the scripts' parameters.</summary>
+    const string Gpg = "/usr/bin/gpg --batch --quiet --yes --pinentry-mode loopback --passphrase-file /drill/passphrase --no-symkey-cache";
+
+    const string Encrypt = Gpg + " --symmetric --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 --s2k-cipher-algo AES256 --cipher-algo AES256 --compress-algo none";
+
+    /// <summary>Shell that unpacks a backup's archive into the directory in $d.</summary>
+    public static string Unpack(string file) => $"""{Gpg} --decrypt /backups/{file} | tar -x -C "$d" """;
+
+    public Task<string> ManifestOfAsync(string file) => ShOk($"""
+        d=$(mktemp -d /work/manifest.XXXXXX); {Unpack(file)}; cat "$d/manifest"; rm -rf "$d"
+        """);
+
     /// <summary>
     /// A copy of the real backup with one thing changed (TST-8), written as <paramref name="name"/>:
-    /// <paramref name="change"/> runs in a directory holding <c>manifest</c> and <c>db.dump</c>.
+    /// decrypted, <paramref name="change"/> run in a directory holding <c>manifest</c> and
+    /// <c>db.dump</c>, and encrypted again, so the change reaches the step that must catch it.
     /// </summary>
     public async Task<string> ForgeAsync(string name, string change)
     {
         await ShOk($"""
-            d=$(mktemp -d /work/forge.XXXXXX); tar -xf /backups/{BackupFile} -C "$d"; cd "$d"
+            d=$(mktemp -d /work/forge.XXXXXX); {Unpack(BackupFile)}; cd "$d"
             {change}
-            tar -cf /backups/{name} manifest db.dump; rm -rf "$d"
+            tar -cf archive.tar manifest db.dump
+            {Encrypt} --output /backups/{name} archive.tar; cd /; rm -rf "$d"
             """);
         return name;
+    }
+
+    /// <summary>A copy of the real backup's encrypted file, with <paramref name="change"/> run on it as $f.</summary>
+    public async Task<string> DamageAsync(string name, string change)
+    {
+        await ShOk($"""
+            cp /backups/{BackupFile} /backups/{name}; f=/backups/{name}
+            {change}
+            """);
+        return name;
+    }
+
+    /// <summary>Shell that flips the low bit of the byte at an offset of $f.</summary>
+    public static string Flip(string offset) => $$"""
+        o=$(( {{offset}} )); b=$(od -An -tu1 -j"$o" -N1 "$f" | tr -d ' ')
+        printf "\x$(printf %02x $(( b ^ 1 )))" | dd of="$f" bs=1 seek="$o" conv=notrunc status=none
+        """;
+
+    /// <summary>Sets what /run/passphrase holds, or removes it (null). <see cref="ResetPassphraseAsync"/> puts the canary back.</summary>
+    public Task SetPassphraseAsync(byte[]? content) => SetPassphraseAsync(tool, content);
+
+    public async Task SetPassphraseAsync(IContainer on, byte[]? content)
+    {
+        await ShOk(on, "rm -rf /run/passphrase");
+        if (content is not null)
+            await on.CopyAsync(content, "/run/passphrase", ct: Ct);
+    }
+
+    public Task ResetPassphraseAsync() => SetPassphraseAsync(Encoding.ASCII.GetBytes(Passphrase));
+
+    /// <summary>`docker diff` of a container: what its writable layer holds, sorted. A tmpfs and a volume are not in it.</summary>
+    public static async Task<List<string>> DockerDiffAsync(IContainer container)
+    {
+        using var process = Process.Start(new ProcessStartInfo("docker", ["diff", container.Id]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+        var output = await process.StandardOutput.ReadToEndAsync(Ct);
+        await process.WaitForExitAsync(Ct);
+        Assert.True(process.ExitCode == 0, await process.StandardError.ReadToEndAsync(Ct));
+        return [.. output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal)];
     }
 
     /// <summary>
@@ -270,7 +407,7 @@ public sealed class BackupDrill : IAsyncLifetime
     public async Task<string> CopyOfSourceAsync(string name)
     {
         await ShOk($"""
-            d=$(mktemp -d /work/copy.XXXXXX); tar -xf /backups/{BackupFile} -C "$d"
+            d=$(mktemp -d /work/copy.XXXXXX); {Unpack(BackupFile)}
             psql -X -q -v ON_ERROR_STOP=1 -h source -d postgres -c 'CREATE DATABASE {name} TEMPLATE template0'
             pg_restore -h source -d {name} --single-transaction --exit-on-error "$d/db.dump"; rm -rf "$d"
             """);
