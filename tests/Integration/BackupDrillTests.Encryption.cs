@@ -80,7 +80,7 @@ public partial class BackupDrillTests
     {
         await drill.ShOk($"""
             d=$(mktemp -d /work/store.XXXXXX); {BackupDrill.Unpack(drill.BackupFile)}
-            tar -C "$d" -cf "$d/archive.tar" manifest db.dump
+            tar -C "$d" -cf "$d/archive.tar" manifest db.dump files
             /usr/bin/gpg --batch --quiet --yes --store --output /backups/stored.tar.gpg "$d/archive.tar"; rm -rf "$d"
             """);
         return "stored.tar.gpg";
@@ -109,7 +109,7 @@ public partial class BackupDrillTests
     public async Task Seen_failing_a_piped_decrypt_without_pipefail_restores_a_file_one_byte_short()
     {
         var scripts = await drill.MutantAsync("restore.sh",
-            """/# step 1 begins/,/# step 1 ends/c\set +o pipefail; gpg "${gpg_common[@]}" --decrypt "$backups_dir/$file" 3< <(printf '%s' "$passphrase") | tar -x -C "$work" manifest db.dump""");
+            """/# step 1 begins/,/# step 1 ends/c\set +o pipefail; gpg "${gpg_common[@]}" --decrypt "$backups_dir/$file" 3< <(printf '%s' "$passphrase") | tar -x -C "$work" manifest db.dump files""");
         var file = await drill.DamageAsync("short-piped.tar.gpg", "truncate -s -1 \"$f\"");
         var target = await drill.StartTargetAsync();
         await using var _ = target.Container;
@@ -320,8 +320,8 @@ public partial class BackupDrillTests
     /// <summary>
     /// TST-9: the canary passphrase and all three logins' passwords, in every encoding SecretScan knows,
     /// in: every script's output, the Migrator's, every container's `docker inspect` and log, every gpg
-    /// call's arguments and environment, the manifest, the file names, and the dump as `pg_restore -f -`
-    /// prints it. One exception, pinned: the superuser's password as PGPASSWORD or POSTGRES_PASSWORD in
+    /// call's arguments and environment, the manifest, the file names, the key files, and the dump as
+    /// `pg_restore -f -` prints it. The key ring's own secrets are looked for in all but the key files. One exception, pinned: the superuser's password as PGPASSWORD or POSTGRES_PASSWORD in
     /// an environment, where the commands need it, as the Migrator does.
     /// </summary>
     [Fact]
@@ -358,12 +358,19 @@ public partial class BackupDrillTests
             ("source api", drill.ApiPassword), ("source reporting", drill.ReportingPassword),
             ("target api", api), ("target reporting", reporting),
         ];
-        var hits = SecretScan.Hits(secrets, haystack).ToList();
+        // The key files hold none of those, and what they do hold is nowhere else.
+        var keyFiles = await drill.ShOk($"cat {BackupDrill.SourceFiles}/keys/*.xml");
+        var masterKeys = MasterKey().Matches(keyFiles).Select(m => ("key ring", m.Groups[1].Value)).ToList();
+        Assert.NotEmpty(masterKeys);
+        var hits = SecretScan.Hits(secrets, [.. haystack, keyFiles]).Concat(SecretScan.Hits(masterKeys, haystack)).ToList();
         Assert.True(hits.Count == 0, string.Join(Environment.NewLine, hits));
         Assert.Contains($"PGPASSWORD={drill.Superuser}", pinned);
         Assert.Contains($"POSTGRES_PASSWORD={drill.Superuser}", pinned);
         Assert.All(pinned, p => Assert.Matches("^(PGPASSWORD|POSTGRES_PASSWORD)=", p));
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex("<value>([^<]+)</value>")]
+    private static partial System.Text.RegularExpressions.Regex MasterKey();
 
     static async Task<string> InspectAsync(IContainer container)
     {

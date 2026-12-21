@@ -63,6 +63,11 @@ jobs:
       - name: App model
         run: dotnet test --project tests/E2E --no-build -- --filter-class Portfolio.E2E.AppModelTests
 
+      # Slice 05 step 3 (S5-10): the compose file the AppHost publishes, written in process, and one
+      # backup and one restore run on it by `docker compose`, under the test's own project name.
+      - name: Backup and restore under Compose
+        run: dotnet test --project tests/E2E --no-build -- --filter-class Portfolio.E2E.BackupServicesTests
+
   # slice-02.md DoD 10: the dates rule must hold away from UTC. Every other job, container and
   # dev machine runs in UTC or one US zone, so a test that only passes there proves nothing about
   # 23:30 in Chicago. TZ is honoured by .NET on Linux (not on Windows - which is why this is CI).

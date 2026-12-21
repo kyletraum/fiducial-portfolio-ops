@@ -9,9 +9,10 @@ using Portfolio.Infrastructure;
 namespace Portfolio.Integration;
 
 /// <summary>
-/// slice-05.md, "The drill", as far as build step 1 reaches: the round trip unencrypted, with no key
-/// ring and no compose service. Each test names the row of the mutation table it shows. Rows for
-/// steps 1 (decryption) and 7 (the key ring) come with build steps 2 and 3.
+/// slice-05.md, "The drill": the round trip, the refusals, and the failures at steps 5 and 6. Each test
+/// names the row of the mutation table it shows. The encryption's rows are in the .Encryption file; the
+/// mounts', the key ring's and the sessions' in .KeyRing. The commands under Compose are the E2E
+/// project's BackupServicesTests.
 /// </summary>
 public partial class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupDrill>
 {
@@ -106,8 +107,16 @@ public partial class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupD
         var restore = await target.RestoreAsync(drill.BackupFile);
 
         Assert.True(restore.ExitCode == 0, BackupDrill.Output(restore));
-        Assert.Equal(["1 decrypt", "2 manifest", "3 target", "4 create", "5 pg_restore", "6 check", "8 rename"],
+        Assert.Equal(["1 decrypt", "2 manifest", "3 target", "4 create", "5 pg_restore", "6 check", "7 files", "8 rename"],
             Lines(restore.Stdout).Where(l => l.StartsWith("restore: step ")).Select(l => l["restore: step ".Length..]));
+
+        // The key ring: the manifest's names, the source's bytes, and the owner and modes the Api's
+        // image leaves, on a volume that was root's.
+        var names = Lines(drill.Manifest).Where(l => l.StartsWith("file ")).Select(l => l["file ".Length..]).ToList();
+        Assert.NotEmpty(names);
+        Assert.Equal((string[])[$"750 1654:1654 {BackupDrill.TargetFiles}", $"755 1654:1654 {BackupDrill.TargetFiles}/keys", .. names.Select(n => $"600 1654:1654 {BackupDrill.TargetFiles}/keys/{n}")],
+            await TargetFilesAsync());
+        await drill.ShOk($"for f in {BackupDrill.TargetFiles}/keys/*; do cmp \"$f\" \"{BackupDrill.SourceFiles}/keys/${{f##*/}}\"; done");
 
         // The concurrent write (R2-TST-9): committed after the snapshot, so in neither the dump nor
         // the manifest, and the check above passed.
@@ -220,6 +229,7 @@ public partial class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupD
         { "other-environment", "sed -E -i 's/^environment .*/environment prd/' manifest", "from the 'prd' environment, and this is 'dev'" },
         { "no-owner", @"sed -E -i 's/^(table public\.identity_user) [0-9]+ /\1 0 /' manifest", "this backup has no owner" },
         { "no-owner-line", @"sed -E -i '/^table public\.identity_user /d' manifest", "no line for the owner table public.identity_user" },
+        { "no-files", "sed -E -i '/^file /d' manifest", "the manifest names no file kept beside the database" },
         { "empty-checksum", @"sed -E -i 's/^(table public\.account [0-9]+) [0-9a-f]+$/\1 /' manifest", "the manifest has a malformed line: table public.account" },
     };
 
@@ -259,8 +269,11 @@ public partial class BackupDrillTests(BackupDrill drill) : IClassFixture<BackupD
             await BackupDrill.QueryAsync(target.ConnectionString("postgres"), "SELECT string_agg(datname, ',' ORDER BY datname) FROM pg_database"));
         Assert.Equal(["0"],
             await BackupDrill.QueryAsync(target.ConnectionString("postgres"), "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'portfolio%'"));
-        Assert.Equal("", (await drill.ShOk("find /work -mindepth 1")).Trim());
+        Assert.Equal("", (await drill.ShOk($"find /work {BackupDrill.TargetFiles} -mindepth 1")).Trim());
     }
+
+    /// <summary>Everything on the target's key volume, its root first: mode, owner and path.</summary>
+    async Task<string[]> TargetFilesAsync() => Lines(await drill.ShOk($"find {BackupDrill.TargetFiles} -printf '%m %U:%G %p\\n' | sort -k3"));
 
     // ---------------------------------------------------------------- step 3: an empty target
 

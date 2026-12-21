@@ -122,8 +122,9 @@ image. It ships `pg_dump`, `pg_restore`, `gpg` 2.4.7, `tar` and `mountpoint` (`E
 "<file>:/run/passphrase:ro"`, and never declared in the AppHost. A declared bind mount
 publishes as an empty variable, and Compose then mounts `aspire-output/`, beside `.env`
 (`SRC-3`, `EXECUTED`). Each script **refuses**, saying why, when `/backups` is not a mount
-point, or holds `.env*`, a compose file, `.git` or `Portfolio.slnx`. `backup.sh` also refuses
-a directory it cannot write to.
+point, or holds `.env*`, a compose file, `.git` or a solution file. `backup.sh` also refuses
+a directory it cannot write to. Both refuse a key volume that is not mounted: a restore would
+otherwise write the key ring into its own container and report success (added in build step 3).
 
 **Each script also refuses a work directory that is not a `tmpfs`.** Otherwise a lost mount would
 stage the plaintext on disk and nothing would notice (`R2-TST-4`). It works in a private
@@ -242,6 +243,7 @@ one the backup was taken under.
    - a backup from a newer PostgreSQL major version than the server's. `pg_restore` itself does
      not refuse one (`DBS-7`, `EXECUTED`);
    - a backup from another environment (constitution X);
+   - a manifest that names no key file, as `backup` never writes one (added in build step 3);
    - **a backup with no owner** (`S5-5`): the manifest's row count for the owner table is 0. It
      would reopen a spent setup code. A manifest with no line for that table is refused too.
 3. **Check the target is empty.** The database does not exist under its real name, and the keys
@@ -525,7 +527,7 @@ Each item names the test that shows it and how that test was seen failing.
 | G5-6 | A profiled service survives `aspire publish`, and `aspire deploy` does not start it | **Raised** on a throwaway AppHost (SRC-4, `EXECUTED`), and **again in this repository's** (build step 0, 2026-12-20, `EXECUTED`): a profiled probe service, published in-process to a scratch directory, carried `profiles: [ops]`, its `tmpfs` and `service_healthy`; `config --services` without the profile listed postgres, migrator and api only; `up --dry-run -d` never named it; `run --dry-run --rm` started postgres and waited for it healthy. `aspire deploy` itself was not run, to leave the developer's stack alone: it runs `up` on the same file |
 | G5-7 | After `pg_restore --no-privileges` and the Migrator's run, the schema dump, grants included, equals the source's | **Raised** (R2-DBS, R2-TST, `EXECUTED`), with the real Migrator and a fixed `--restrict-key` |
 | G5-8 | The Compose publisher writes a `tmpfs` for a service, and it holds under `docker compose run`, which has no `--tmpfs` flag | **Raised** on a throwaway AppHost (R2-TST, `EXECUTED`): `/work`, 64 MB, mode `700` |
-| G5-9 | A session cookie younger than the stamp interval is accepted without reading the user, and APIs with no `KeyPath` share one key directory | `INFERRED` (TST-7). The drill's setting avoids both. Step 3 |
+| G5-9 | A session cookie younger than the stamp interval is accepted without reading the user, and APIs with no `KeyPath` share one key directory | `INFERRED` (TST-7), and **left so**: the drill's setting avoids both (build step 3), with a key directory for each API and a stamp check on every request, so nothing rests on it |
 | G5-10 | gpg 2.4 on the image writes its home directory and starts an agent even for symmetric work with `--no-symkey-cache`, and a `GNUPGHOME` in the work directory with `gpgconf --kill gpg-agent` leaves nothing in `docker diff` | **Raised** (build step 2, 2026-12-20, `EXECUTED`): with both, a refused restore leaves `docker diff` as it was and no `gpg-agent` in `/proc`; with both taken out, `/root/.gnupg` appears. Every refusal at steps 1 to 3 now asserts `docker diff` unchanged |
 
 **If a later change makes `G5-7` false**, the Migrator's routine is missing a grant the source has.
