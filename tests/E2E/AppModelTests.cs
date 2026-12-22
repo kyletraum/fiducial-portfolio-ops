@@ -42,7 +42,7 @@ public class AppModelTests
         var generator = Assert.IsType<GenerateParameterDefault>(parameter.Default);
         Assert.Matches("^[a-hjkmnp-z]{29}$", generator.GetDefaultValue());
 
-        var api = builder.Resources.OfType<ProjectResource>().Single(r => r.Name == "api");
+        var api = builder.Resources.Single(r => r.Name == "api");
         var context = new EnvironmentCallbackContext(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run));
         foreach (var callback in api.Annotations.OfType<EnvironmentCallbackAnnotation>())
             await callback.Callback(context);
@@ -85,7 +85,7 @@ public class AppModelTests
         var postgres = builder.Resources.OfType<PostgresServerResource>().Single();
         var apiLogin = builder.Resources.OfType<ParameterResource>().Single(p => p.Name == "api-db-password");
 
-        var api = builder.Resources.OfType<ProjectResource>().Single(r => r.Name == "api");
+        var api = builder.Resources.Single(r => r.Name == "api");
         var context = new EnvironmentCallbackContext(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Publish));
         foreach (var callback in api.Annotations.OfType<EnvironmentCallbackAnnotation>())
             await callback.Callback(context);
