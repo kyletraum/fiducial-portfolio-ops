@@ -68,8 +68,9 @@ processes with injected connection strings; the Vite dev server with hot reload
 and the API address supplied by service discovery; the dashboard showing logs,
 traces and metrics across every resource.
 
-**Requirements:** the .NET SDK, the Aspire CLI, Docker or Podman, Node. The CLI
-installs via the vendor's install script (`README.md`).
+**Requirements:** the .NET SDK, the Aspire CLI at the version of the `Aspire.*` packages (it
+supplies DCP and the dashboard since Aspire 17), Docker or Podman, Node. The install command is
+in `README.md`.
 
 ---
 

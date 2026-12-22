@@ -1,14 +1,15 @@
 <!-- UPDATED BY HAND: Dependabot does not bump an MSBuild SDK named in this attribute, only
-     PackageReferences. Keep it on the same version as the Aspire.* packages below: it pins DCP
-     and the dashboard, which come from NuGet (AspireUseCliBundle=false, decided 2026-09-24).
-     ON THE NEXT BUMP PAST 13.6.5, check that it carries microsoft/aspire PR #20542 (merged
-     2026-10-03 to main; not in 13.6.1, 13.6.4 or 13.6.5, checked 2026-10-25 and 2026-12-21
-     against the release/13.6 commits v13.6.1...v13.6.5): it moves the AuxiliaryBackchannelService connection-reset
-     stack traces seen in the VS Code debug console from Debug to Trace, while unexpected
-     failures still log as errors. Its companion, PR #20763 (the VS Code extension's
-     `aspire ps` follow-mode watcher and duplicate dashboard-URL calls), ships in the extension
-     after 1.24.0. Diagnosed 2026-10-20: benign tooling chatter, not an app fault. -->
-<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+     PackageReferences. Keep it on the same version as the Aspire.* packages below.
+     DCP AND THE DASHBOARD COME FROM THE ASPIRE CLI's BUNDLE, so the installed CLI must match these
+     versions (README, "Running it"). Until 2026-12-22 they came from NuGet, pinned by this SDK
+     (AspireUseCliBundle=false, decided 2026-09-24). Aspire 17 refuses that for a C# AppHost
+     (ASPIRE013, an error that cannot be suppressed), so Kyle reversed the decision on moving to 17.
+     The SDK itself is obsolete in 17 (ASPIRE012), as is AddProject<T> (CS0618): both still work,
+     and moving to Microsoft.NET.Sdk with AddDotnetProject is a change of its own.
+     microsoft/aspire PR #20542 (AuxiliaryBackchannelService connection resets in the VS Code
+     debug console, from Debug to Trace; diagnosed 2026-10-20 as benign) is in 17.0.0 and 17.0.2,
+     checked 2026-12-22. -->
+<Project Sdk="Aspire.AppHost.Sdk/17.0.2">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -16,10 +17,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>Portfolio.AppHost</RootNamespace>
-    <!-- ASPIRE010: DCP and the dashboard come from NuGet (pinned by the SDK version, restored
-         and updated like any package) rather than from a machine-installed Aspire CLI.
-         Decided 2026-09-24. Revisit if Aspire removes the SDK path (microsoft/aspire#16386). -->
-    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
     <UserSecretsId>5ff53491-a35f-492d-b73c-32d3c2f136b2</UserSecretsId>
   </PropertyGroup>
 
@@ -33,6 +30,9 @@
     <PackageReference Include="Aspire.Hosting.JavaScript" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
+    <!-- Lifts Aspire 17.0.2's transitive 18.1.0 past GHSA-r5w3-c3gf-w53h (high). Drop it when
+         Aspire.Hosting depends on 18.1.2 or later itself. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
   </ItemGroup>
