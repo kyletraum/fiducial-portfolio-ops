@@ -91,7 +91,10 @@ rewritten to Kyle's ten rulings on 2026-12-20. How to use it is under
 
 ## Running it
 
-Needs the .NET 10 SDK, Docker, Node 24, and the Aspire CLI (`dotnet tool install -g Aspire.Cli`).
+Needs the .NET 10 SDK, Docker, Node 24, and the Aspire CLI **at the version of the `Aspire.*`
+packages**, 17.0.2 (`dotnet tool install -g Aspire.Cli --version 17.0.2`, or `dotnet tool update`
+with the same arguments). The CLI supplies DCP and the dashboard to the AppHost and the E2E tests,
+so a different version runs a different orchestrator.
 
 ```sh
 aspire run                     # the whole stack; the dashboard link is printed

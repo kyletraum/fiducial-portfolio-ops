@@ -34,8 +34,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # The whole solution, including the AppHost: its DCP and dashboard come from NuGet
-      # (AspireUseCliBundle=false, decided 2026-09-24), so no Aspire CLI is installed here.
+      # The whole solution, including the AppHost. No Aspire CLI is installed here: since Aspire 17
+      # DCP and the dashboard come from the CLI's bundle, which only running a stack needs, and no
+      # job here runs one (the E2E steps below publish in process).
       - name: Build
         run: dotnet build Portfolio.slnx
 

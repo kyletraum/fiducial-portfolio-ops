@@ -15,7 +15,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Aspire.Hosting.Testing" Version="13.6.5" />
+    <PackageReference Include="Aspire.Hosting.Testing" Version="17.0.2" />
     <PackageReference Include="Deque.AxeCore.Playwright" Version="4.14.0" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />
     <PackageReference Include="Microsoft.Playwright" Version="1.66.1" />
@@ -23,6 +23,8 @@
          version EF's provider resolves to in src/Infrastructure. -->
     <PackageReference Include="Npgsql" Version="10.0.4" />
     <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <!-- As the AppHost's: Aspire 17.0.2 brings 18.1.0, GHSA-r5w3-c3gf-w53h (high). -->
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>
