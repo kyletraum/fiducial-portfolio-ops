@@ -72,7 +72,7 @@ public class AppFixture : IAsyncLifetime
         // developer's user secrets.
         builder.Configuration["Parameters:api-db-password"] = Guid.NewGuid().ToString("N");
         builder.Configuration["Parameters:reporting-db-password"] = Guid.NewGuid().ToString("N");
-        builder.CreateResourceBuilder<ProjectResource>("api")
+        builder.CreateResourceBuilder<Aspire.Hosting.Dotnet.DotnetProjectResource>("api")
             // A copied cookie is refused at its next request, not a minute later, so the expiry
             // tests need no clock (TST-15). And the sign-in limiter is for people, not suites.
             .WithEnvironment("Auth__StampValidationInterval", "00:00:00")

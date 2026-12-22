@@ -1,15 +1,12 @@
-<!-- UPDATED BY HAND: Dependabot does not bump an MSBuild SDK named in this attribute, only
-     PackageReferences. Keep it on the same version as the Aspire.* packages below.
+<!-- Microsoft.NET.Sdk with Aspire.Hosting.AppHost, since 2026-12-22: the Aspire.AppHost.Sdk is
+     obsolete in Aspire 17 (ASPIRE012). Dependabot now bumps every Aspire package here.
      DCP AND THE DASHBOARD COME FROM THE ASPIRE CLI's BUNDLE, so the installed CLI must match these
-     versions (README, "Running it"). Until 2026-12-22 they came from NuGet, pinned by this SDK
-     (AspireUseCliBundle=false, decided 2026-09-24). Aspire 17 refuses that for a C# AppHost
-     (ASPIRE013, an error that cannot be suppressed), so Kyle reversed the decision on moving to 17.
-     The SDK itself is obsolete in 17 (ASPIRE012), as is AddProject<T> (CS0618): both still work,
-     and moving to Microsoft.NET.Sdk with AddDotnetProject is a change of its own.
-     microsoft/aspire PR #20542 (AuxiliaryBackchannelService connection resets in the VS Code
-     debug console, from Debug to Trace; diagnosed 2026-10-20 as benign) is in 17.0.0 and 17.0.2,
-     checked 2026-12-22. -->
-<Project Sdk="Aspire.AppHost.Sdk/17.0.2">
+     versions (README, "Running it"). Until 2026-12-22 they came from NuGet, pinned by the SDK
+     (AspireUseCliBundle=false, decided 2026-09-24); Aspire 17 refuses that for a C# AppHost
+     (ASPIRE013), so Kyle reversed the decision on moving to 17.
+     The Api and the Migrator are added by path (AddDotnetProject, AppHost.cs), not referenced
+     here: Aspire builds them itself, before it starts them. -->
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -21,12 +18,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\Api\Api.csproj" />
-    <ProjectReference Include="..\Migrator\Migrator.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.AppHost" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.Docker" Version="17.0.2" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.JavaScript" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
     <PackageReference Include="Npgsql" Version="10.0.4" />

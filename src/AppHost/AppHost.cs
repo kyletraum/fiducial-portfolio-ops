@@ -62,7 +62,7 @@ var apiLogin = builder.AddParameter("api-db-password",
 var reportingLogin = builder.AddParameter("reporting-db-password",
     new GenerateParameterDefault { MinLength = 22, Special = false }, secret: true, persist: true);
 
-var migrator = builder.AddProject<Projects.Migrator>("migrator")
+var migrator = builder.AddDotnetProject("migrator", "../Migrator/Migrator.csproj")
     .WithReference(db)
     .WithEnvironment("DatabaseLogins__ApiPassword", apiLogin)
     .WithEnvironment("DatabaseLogins__ReportingPassword", reportingLogin)
@@ -96,7 +96,7 @@ var apiConnection = ReferenceExpression.Create(
 var reportingConnection = ReferenceExpression.Create(
     $"Host={postgres.Resource.PrimaryEndpoint.Property(EndpointProperty.Host)};Port={postgres.Resource.PrimaryEndpoint.Property(EndpointProperty.Port)};Database={db.Resource.DatabaseName};Username=portfolio_reporting;Password={reportingLogin}");
 
-var api = builder.AddProject<Projects.Api>("api")
+var api = builder.AddDotnetProject("api", "../Api/Api.csproj")
     .WithEnvironment("ConnectionStrings__portfolio", apiConnection)
     .WithEnvironment("ConnectionStrings__reporting", reportingConnection)
     .WithEnvironment("Enrolment__SetupCode", setupCode)
