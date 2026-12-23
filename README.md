@@ -101,7 +101,7 @@ aspire run                     # the whole stack; the dashboard link is printed
 dotnet test --solution Portfolio.slnx   # every layer, including the E2E (seven to eight minutes)
 ```
 
-`aspire run` keeps its data in the Docker volume `portfolio-dev-pgdata`. Tests never mount
+`aspire run` keeps its data in the Docker volume `portfolio-dev-run-pgdata`. Tests never mount
 it: the integration tests and the E2E each start a throwaway Postgres.
 
 **Deploying locally with Docker Compose.** One command builds the images, writes the compose
@@ -150,7 +150,7 @@ it. [`deploy/.env.example`](deploy/.env.example) lists the keys.
   enrolment, ever.
 - **Sessions last 7 days after you last use the app.** They survive a redeploy and
   `docker compose … restart api`, because the key ring that signs them is on its own volume,
-  `portfolio-dev-keys`.
+  `portfolio-dev-deployed-keys`.
 - **`docker compose … down -v` destroys both volumes.** You lose the data, the key ring and
   the owner. Every session ends, and enrolment opens again, for a code not used before.
   [Back up](#backup-and-restore) first.

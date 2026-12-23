@@ -10,7 +10,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/src/AppHost/AppHost.csproj",
       // The first launch profile sets Postgres__DataVolume, so data survives restarts in the
-      // portfolio-dev-pgdata volume (S-25b). Tests never mount it.
+      // portfolio-dev-run-pgdata volume (S-25b). Tests never mount it.
       "launchProfile": "https",
       "dashboardBrowser": "openExternalBrowser"
     },

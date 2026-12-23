@@ -286,4 +286,19 @@ public class BackupServicesTests(PublishedComposeFile published) : IClassFixture
             host.Delete(recursive: true);
         }
     }
+
+    /// <summary>
+    /// 2026-12-22 (Kyle): the deployed instance is named so, in its volumes and on its sign-in page,
+    /// apart from the run instance's portfolio-dev-run-pgdata.
+    /// </summary>
+    [Fact]
+    public void The_published_stack_is_named_the_deployed_instance()
+    {
+        var services = Map(published.Root, "services");
+        Assert.Equal("DEV (deployed)", services["api"]["environment"]["Portfolio__EnvironmentLabel"].ToString());
+        var volumes = Keys(Map(published.Root, "volumes"));
+        Assert.Contains("portfolio-dev-deployed-pgdata", volumes);
+        Assert.Contains("portfolio-dev-deployed-keys", volumes);
+        Assert.DoesNotContain(volumes, v => v.Contains("run", StringComparison.Ordinal));
+    }
 }

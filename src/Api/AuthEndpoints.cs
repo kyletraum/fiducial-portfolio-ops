@@ -44,8 +44,9 @@ static class AuthEndpoints
         auth.MapGet("/session", GetSession).WithName("GetSession").RequireAuthorization();
     }
 
-    static async Task<Ok<AuthStateResponse>> GetState(PortfolioDbContext db, IHostEnvironment env, CancellationToken ct) =>
-        TypedResults.Ok(new AuthStateResponse(await db.Users.AnyAsync(ct), env.EnvironmentName));
+    // The AppHost's label ("DEV (run)", "DEV (deployed)"); the host's environment name where none is set.
+    static async Task<Ok<AuthStateResponse>> GetState(PortfolioDbContext db, IHostEnvironment env, IConfiguration config, CancellationToken ct) =>
+        TypedResults.Ok(new AuthStateResponse(await db.Users.AnyAsync(ct), config["Portfolio:EnvironmentLabel"] is { Length: > 0 } label ? label : env.EnvironmentName));
 
     static async Task<Results<ContentHttpResult, ProblemHttpResult>> BeginEnrolment(
         BeginEnrolmentRequest request, PortfolioDbContext db, SignInManager<IdentityUser> signIn, IConfiguration config, CancellationToken ct)

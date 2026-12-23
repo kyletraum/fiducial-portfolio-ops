@@ -22,7 +22,7 @@ public static class BackupSettings
     public const string FilesRoot = "/files";
 
     /// <summary>The key ring's volume and directory, as the Api has them, and the image's own user.</summary>
-    public const string KeysVolume = "portfolio-dev-keys";
+    public const string KeysVolume = "portfolio-dev-deployed-keys";
     public const string KeysDirectory = "keys";
     public const string KeysOwner = "1654:1654";
 
