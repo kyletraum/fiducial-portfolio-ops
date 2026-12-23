@@ -26,9 +26,11 @@ var postgres = builder.AddPostgres("postgres")
 // it always applies - Spike A); the test builder leaves it unset, and tests/E2E asserts that.
 // PUBLISH always gets one: a deployed database must outlive its container.
 // Named explicitly; `_dev`, not a bare `portfolio`: a PRD name must never be a substring of the
-// DEV one (environments.md banner).
+// DEV one (environments.md banner). Both instances are DEV (invented data); the second word says
+// which: `run` (launchSettings.json, under `aspire run` and F5) or `deployed` (here). Named so
+// on 2026-12-22, by Kyle; until then both were portfolio-dev-pgdata.
 var volume = builder.Configuration["Postgres:DataVolume"] is { Length: > 0 } configured ? configured
-    : builder.ExecutionContext.IsPublishMode ? "portfolio-dev-pgdata"
+    : builder.ExecutionContext.IsPublishMode ? "portfolio-dev-deployed-pgdata"
     : null;
 if (volume is not null)
     postgres.WithDataVolume(volume);
@@ -100,6 +102,8 @@ var api = builder.AddDotnetProject("api", "../Api/Api.csproj")
     .WithEnvironment("ConnectionStrings__portfolio", apiConnection)
     .WithEnvironment("ConnectionStrings__reporting", reportingConnection)
     .WithEnvironment("Enrolment__SetupCode", setupCode)
+    // The sign-in page names the instance, so a passkey picker's `localhost` is never the only clue.
+    .WithEnvironment("Portfolio__EnvironmentLabel", builder.ExecutionContext.IsPublishMode ? "DEV (deployed)" : "DEV (run)")
     // Slice 03 step 7 (C3-9): Aspire's publish default trusts X-Forwarded-For and -Proto from any
     // client, so every caller would choose its own address and scheme. There is no proxy to trust.
     .DisableForwardedHeaders()

@@ -11,7 +11,7 @@
         "DOTNET_ENVIRONMENT": "Development",
         "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "https://localhost:21028",
         "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "https://localhost:22003",
-        "Postgres__DataVolume": "portfolio-dev-pgdata"
+        "Postgres__DataVolume": "portfolio-dev-run-pgdata"
       }
     },
     "http": {
@@ -24,7 +24,7 @@
         "DOTNET_ENVIRONMENT": "Development",
         "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "http://localhost:19107",
         "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "http://localhost:20238",
-        "Postgres__DataVolume": "portfolio-dev-pgdata"
+        "Postgres__DataVolume": "portfolio-dev-run-pgdata"
       }
     }
   }

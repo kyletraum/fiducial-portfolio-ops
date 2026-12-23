@@ -36,7 +36,7 @@ public class AuthBrowserTests(AppFixture fixture) : IClassFixture<AppFixture>
 
         // Before the ceremony: the view names itself, the environment, the lifetime and the time allowed.
         await Expect(page).ToHaveTitleAsync("Sign in — Portfolio");
-        await Expect(page.GetByText("Environment:")).ToContainTextAsync("Development");
+        await Expect(page.GetByText("Environment:")).ToContainTextAsync("DEV (run)");
         await Expect(page.GetByText("up to 10 minutes")).ToBeVisibleAsync();
         await Expect(page.GetByText("7 days after you last use the app")).ToBeVisibleAsync();
 

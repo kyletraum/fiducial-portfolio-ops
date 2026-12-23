@@ -111,4 +111,19 @@ public class AppModelTests
         ConnectionStringReference c => Providers(c.Resource),
         _ => [],
     };
+
+    /// <summary>
+    /// 2026-12-22 (Kyle): both instances are DEV, and the sign-in page says which. Under `aspire run`
+    /// the label is "DEV (run)"; the published one is checked in BackupServicesTests.
+    /// </summary>
+    [Fact]
+    public async Task The_api_is_labelled_as_the_run_instance()
+    {
+        var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AppHost>(TestContext.Current.CancellationToken);
+        var api = builder.Resources.Single(r => r.Name == "api");
+        var context = new EnvironmentCallbackContext(new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run));
+        foreach (var callback in api.Annotations.OfType<EnvironmentCallbackAnnotation>())
+            await callback.Callback(context);
+        Assert.Equal("DEV (run)", context.EnvironmentVariables["Portfolio__EnvironmentLabel"]);
+    }
 }

@@ -29,7 +29,7 @@ public class SetUpBrowserTests(NewOwnerFixture fixture) : IClassFixture<NewOwner
         await Axe.AssertCleanAsync(darkPage, "set-up (dark)");
         await dark.CloseAsync();
         await Expect(page.GetByRole(AriaRole.Heading, new() { Name = "Step 1 of 3: Enter the setup code" })).ToBeVisibleAsync();
-        await Expect(page.GetByText("Environment:")).ToContainTextAsync("Development");
+        await Expect(page.GetByText("Environment:")).ToContainTextAsync("DEV (run)");
         await Expect(page.GetByLabel("Setup code")).ToHaveAttributeAsync("autocomplete", "one-time-code");
 
         // A wrong code first: refused at the passkey step, before any passkey is made.
