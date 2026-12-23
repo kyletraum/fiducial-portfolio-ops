@@ -24,10 +24,12 @@ updates:
     schedule:
       interval: weekly
     ignore:
-      # MessagePack is pinned only to lift Aspire's TRANSITIVE copy past GHSA-qhrr-8q5h-9q3h.
-      # Aspire.Hosting and StreamJsonRpc are built against MessagePack 2.5.x; 3.x is a major
-      # with breaking API changes, so forcing it under them risks runtime failures in the
-      # AppHost backchannel (#38, #42). Lift when Aspire itself depends on MessagePack 3.
+      # MessagePack is not referenced here: it arrives under Aspire.Hosting and StreamJsonRpc,
+      # which are built against 2.5.x (2.5.307 under Aspire 17.0.2). 3.x is a major with breaking
+      # API changes, so a 3.x forced under them risks runtime failures in the AppHost backchannel
+      # (#38, #42). The direct pin that once lifted it past GHSA-qhrr-8q5h-9q3h went in #70; this
+      # rule stays so that no update, security ones included, brings 3.x back. Lift it when
+      # Aspire itself depends on MessagePack 3.
       - dependency-name: MessagePack
         update-types: ["version-update:semver-major"]
     groups:

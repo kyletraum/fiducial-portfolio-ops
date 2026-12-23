@@ -89,8 +89,8 @@ specs/
     deployment.md               local Docker and Azure Container Apps
     contracts/api.md            the REST surface
     traceability.md             requirement -> spec section map
-    slice-01.md                 THE LIVE UNIT OF WORK - build this
-    slice-01-assessment.md      the gate: DoD, cost, findings; the decision is Kyle's
+    slice-01.md ... slice-05.md the five slices, each commissioned, built and closed
+    slice-0N-assessment.md      each slice's gate: DoD, cost, findings, and Kyle's decision
   review/
     process.md                  claim-strength markers and review dispositions
     committee-findings.md       round 1: 14 seats, 89 findings
@@ -98,8 +98,9 @@ specs/
 ```
 
 Read the constitution (`.specify/memory/constitution.md`) first. It is short, and the rest of the set assumes it.
-Then read **`001-portfolio-platform/slice-01.md`** - it is the only document
-describing work that is actually being done.
+**No unit of work is live.** Five slices were built; the gates of slices 03, 04 and 05
+decided STOP, the last on 2026-12-21 (`001-portfolio-platform/slice-05-assessment.md`).
+Anything further needs its own commission. Read the slices for what was built and why.
 
 ## Status, and how to read the rest
 
@@ -107,7 +108,7 @@ There are **three kinds of document here** and the difference matters:
 
 | | | |
 |---|---|---|
-| **LIVE — build this** | `001-portfolio-platform/slice-01.md` | the only unit of work. ~135 hours. |
+| **DONE — built and closed** | `001-portfolio-platform/slice-01.md` to `slice-05.md`, with their assessments | what was built, and each gate's decision. No slice is live: the last gate, slice 05's, decided STOP. |
 | **LIVE, with known defects** | `constitution.md`, `spec.md`, `traceability.md` | governing documents. The last two carry a **KNOWN DEFECTS** note naming what the review found and was not repaired; `constitution.md` is current and carries three amendments. |
 | **FROZEN REFERENCE** | the other nine in `001-portfolio-platform/` | describe work that may never be commissioned. Consulted, not executed. |
 
