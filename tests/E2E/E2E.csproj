@@ -17,11 +17,11 @@
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.Testing" Version="17.0.2" />
     <PackageReference Include="Deque.AxeCore.Playwright" Version="4.14.0" />
-    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="11.1.0" />
     <PackageReference Include="Microsoft.Playwright" Version="1.66.1" />
     <!-- Slice 04 step 1b: reads pg_stat_activity, to see which login the running Api holds. The
          version EF's provider resolves to in src/Infrastructure. -->
-    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <!-- As the AppHost's: Aspire 17.0.2 brings 18.1.0, GHSA-r5w3-c3gf-w53h (high). -->
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
