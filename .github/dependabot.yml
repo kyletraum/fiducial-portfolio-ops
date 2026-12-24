@@ -32,6 +32,24 @@ updates:
       # Aspire itself depends on MessagePack 3.
       - dependency-name: MessagePack
         update-types: ["version-update:semver-major"]
+      # Packages whose major follows .NET's own: they stay on 10 with the solution (net10.0).
+      # 11.x of Microsoft.Extensions.ApiDescription.Server has no net10.0 tool, so the build
+      # fails (#154), and Npgsql moves with its EF Core provider. .NET 11 is skipped: its support
+      # ends the same day as .NET 10's, 2028-11-14. Their minors and patches still arrive
+      # weekly. Lift all six when the solution moves to .NET 12. Not Microsoft.*: Playwright and
+      # the code-coverage extension have majors of their own.
+      - dependency-name: "Microsoft.AspNetCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Microsoft.Extensions.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "Npgsql*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "EFCore.*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
     groups:
       nuget:
         patterns: ["*"]
