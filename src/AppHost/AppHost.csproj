@@ -23,7 +23,7 @@
     <PackageReference Include="Aspire.Hosting.Dotnet" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.JavaScript" Version="17.0.2" />
     <PackageReference Include="Aspire.Hosting.PostgreSQL" Version="17.0.2" />
-    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Npgsql" Version="11.0.0" />
     <!-- Lifts Aspire 17.0.2's transitive 18.1.0 past GHSA-r5w3-c3gf-w53h (high). Drop it when
          Aspire.Hosting depends on 18.1.2 or later itself. -->
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
