@@ -57,6 +57,16 @@ public sealed class PreCommitHookTests : IDisposable
     }
 
     [Fact]
+    public void A_port_on_the_line_does_not_hide_a_password()
+    {
+        // Split, as SecretShaped is, so this file never carries the shape the scanner refuses.
+        var commit = Commit("leak.txt", "Host=db;Port=5432;Username=app;Pass" + "word=hunter22\n");
+
+        Assert.NotEqual(0, commit.Exit);
+        Assert.Contains("connection-string-password", commit.Err);
+    }
+
+    [Fact]
     public void A_clean_file_commits()
     {
         // The twin that tells "refused the secret" from "could not run the scanner".
