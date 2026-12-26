@@ -323,6 +323,7 @@ Each step merges green, as slices 01–03 did.
    > - **Runs:** Integration 157/157 (146 + 11). Architecture 65. Unit 129 + 1 skipped.
    >   Contract 1. E2E 27 + 1 skipped.
    > - **Open:** `G4-1` (`aspire run` twice keeps both passwords) is by hand and not yet run.
+   >   *(Raised 2026-12-26: see "Gates".)*
 2. **Step 1b — the API switches** (`C4-5`). `WithReference(db)` removed; the
    `ReferenceExpression`; the host commands on the API login; the API refuses to start
    without its connection string. **The compiler lists every test site** (`R2-TST-5`):
@@ -802,7 +803,7 @@ Each step merges green, as slices 01–03 did.
    >   Removing the gate still turns all four slot tests red.
    > - **Gates:** `G4-2` raised: the `ReferenceExpression` strings work in the published compose
    >   file, under two deploys. `G4-1`, `aspire run` twice keeping both passwords, **is still by
-   >   hand and not run**.
+   >   hand and not run**. *(Raised 2026-12-26: see "Gates".)*
 
 ---
 
@@ -861,7 +862,7 @@ Each item names the test that shows it and how that test was seen failing.
 
 | Id | Claim | Raised by |
 |---|---|---|
-| G4-1 | `aspire run` twice keeps both passwords (`persist: true`) | Step 1a, by hand |
+| G4-1 | ~~`aspire run` twice keeps both passwords (`persist: true`)~~ **Raised** (2026-12-26, `EXECUTED` by hand on Aspire 17.0.2, with `aspire start`): two starts of the run copy on its own volume. The stored passwords were the same before and after each, and each start's database accepted them for all three logins and refused a wrong one | — |
 | G4-2 | ~~The `ReferenceExpression` connection string works in this repo's AppHost under `aspire run` and in the published compose file~~ **Raised** (steps 1b and 6, `EXECUTED`): under `aspire run` by the E2E, and in the published compose file over two deploys | — |
 | G4-3 | ~~Cancel-then-dispose also holds on the batch path and for multi-row results (TST's GT-D)~~ **Raised** (step 3, `EXECUTED`): the target-list series is cut at 10,000 rows in under 2 s, and takes 3.2 s without the cancel | — |
 | G4-4 | ~~A single 200 MB cell does not reach the API's memory whole under the byte cap~~ **Answered** (`R2-TST-6`, `EXECUTED`): only with `SequentialAccess`, which part 4 now requires. Its test is step 3's memory test | — |
