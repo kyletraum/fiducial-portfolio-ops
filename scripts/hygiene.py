@@ -151,7 +151,10 @@ ALLOWLIST: list[tuple[str, str]] = [
     (".github/workflows/hygiene.yml", "invokes this scanner"),
 ]
 
-# Contexts where a long digit run is structural, not a balance.
+# Contexts where a long digit run is structural, not a balance. They excuse a line from
+# the NUMBER_RULES only. Until 2026-12-26 they excused it from every rule, so a connection
+# string that named its port hid its password.
+NUMBER_RULES = {"account-number", "routing-number", "card-number", "ssn"}
 BENIGN_LINE = re.compile(
     r"(?i)numeric\(\s*\d+\s*,\s*\d+\s*\)"      # numeric(19,4)
     r"|\bsha(?:256|512)?\b|integrity\s*=|[0-9a-f]{40,}"  # hashes, lockfile integrity
@@ -233,9 +236,12 @@ def scan(mode: str, rev_range: str | None) -> int:
             continue
 
         for lineno, line in enumerate(text.splitlines(), 1):
-            if len(line) > 2000 or BENIGN_LINE.search(line):
+            if len(line) > 2000:
                 continue
+            benign_numbers = BENIGN_LINE.search(line) is not None
             for name, pattern, why in RULES:
+                if benign_numbers and name in NUMBER_RULES:
+                    continue
                 m = re.search(pattern, line)
                 if m:
                     validator = VALIDATORS.get(name)
